@@ -24,8 +24,11 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Facturation",
-  description: "Factures et devis",
+  title: { default: "Facturation Wail", template: "%s · Facturation Wail" },
+  description: "Factures, devis et suivi des paiements — en français et en anglais.",
+  applicationName: "Facturation Wail",
+  appleWebApp: { capable: true, title: "Facturation", statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {

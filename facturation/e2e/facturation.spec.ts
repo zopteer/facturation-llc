@@ -1,0 +1,190 @@
+// Parcours complets dans un vrai navigateur : réglages, clients, catalogue,
+// factures (prix « 12,50 », suppression de ligne), paiements, devis, avoirs,
+// PDF (texte vérifié), export CSV, hors ligne et affichage iPhone.
+import { readFileSync } from 'node:fs';
+import { devices, expect, test, type Page } from '@playwright/test';
+
+const YEAR = new Date().getFullYear();
+/** Les montants utilisent des espaces insécables : on les normalise pour comparer. */
+const norm = (t: string) => t.replace(/[\u00A0\u202F]/g, ' ');
+const mainText = async (page: Page) => norm(await page.locator('main').innerText());
+
+async function pdfText(path: string): Promise<string> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0 }).promise;
+  let text = '';
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    text += content.items.map((it) => ('str' in it ? it.str : '')).join(' ') + '\n';
+  }
+  return norm(text);
+}
+
+async function downloadPdf(page: Page) {
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Télécharger le PDF' }).first().click(),
+  ]);
+  return { name: dl.suggestedFilename(), text: await pdfText((await dl.path())!) };
+}
+
+test.beforeEach(async ({ page }) => {
+  page.on('dialog', (d) => d.accept()); // confirmations (« Finaliser ? »…)
+  page.on('pageerror', (e) => { throw e; });
+});
+
+test('facture en euros : saisie à virgule, lignes, catalogue, paiement partiel, PDF et CSV', async ({ page }) => {
+  await page.goto('settings/');
+  await page.getByLabel('Nom de la société (ou votre nom)').fill('Wail Consulting LLC');
+  await page.getByLabel('IBAN / numéro de compte').fill('FR76 3000 6000 0112 3456 7890 189');
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(page.getByText('Réglages enregistrés')).toBeVisible();
+
+  await page.goto('clients/');
+  await page.getByLabel('Société (laisser vide pour un particulier)').fill('Acme SARL');
+  await page.getByLabel('Ville').fill('Paris');
+  await page.getByRole('button', { name: 'Ajouter le client' }).click();
+  await expect(page.getByText('Acme SARL')).toBeVisible();
+
+  await page.goto('catalogue/');
+  await page.getByLabel('Désignation').fill('Audit SEO');
+  await page.getByLabel('Prix unitaire HT').fill('450');
+  await page.getByLabel('Unité').fill('jour');
+  await page.getByLabel('Taux de TVA').fill('20');
+  await page.getByRole('button', { name: 'Ajouter au catalogue' }).click();
+  await expect(page.locator('li', { hasText: 'Audit SEO' })).toContainText('450,00');
+
+  await page.goto('./');
+  await page.getByRole('button', { name: '+ Facture' }).click();
+  await page.waitForURL(/documents\/edit/);
+  await page.getByRole('combobox').first().selectOption({ label: 'Acme SARL' });
+  await page.getByLabel('Désignation ligne 1').fill('Développement');
+  await page.getByLabel('Quantité').first().fill('3');
+
+  // Le prix accepte la virgule, peut être vidé, et « 12.5 » devient « 12,50 ».
+  const price = page.getByLabel('Prix unitaire HT').first();
+  await price.fill('12,50');
+  await page.getByLabel('Désignation ligne 1').click();
+  await expect(price).toHaveValue('12,50');
+  await price.fill('');
+  await expect(price).toHaveValue('');
+  await price.fill('12.5');
+  await page.getByLabel('Désignation ligne 1').click();
+  await expect(price).toHaveValue('12,50');
+
+  // Ajouter puis supprimer une ligne.
+  await page.getByRole('button', { name: '+ Ajouter une ligne' }).click();
+  await page.getByLabel('Désignation ligne 2').fill('Ligne à supprimer');
+  await page.getByRole('button', { name: 'Supprimer la ligne' }).nth(1).click();
+  await expect(page.getByLabel(/Désignation ligne/)).toHaveCount(1);
+
+  // Ligne depuis le catalogue (TVA 20 %).
+  await page.getByLabel('Ajouter depuis le catalogue').selectOption({ index: 1 });
+  await expect(page.getByLabel('Désignation ligne 2')).toHaveValue('Audit SEO');
+  expect(await mainText(page)).toContain('487,50 €'); // HT
+  expect(await mainText(page)).toContain('577,50 €'); // TTC
+
+  await page.getByRole('button', { name: 'Finaliser et numéroter' }).click();
+  await expect(page.getByRole('heading', { name: `Facture ${YEAR}-001` })).toBeVisible();
+
+  // Acompte de 100 €.
+  await page.locator('#paiements').getByLabel('Montant').fill('100');
+  await page.locator('#paiements').getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.getByText('Paiement partiel', { exact: true }).first()).toBeVisible();
+  expect(norm(await page.locator('#paiements').innerText())).toContain('477,50 €');
+
+  const pdf = await downloadPdf(page);
+  expect(pdf.name).toBe(`Facture-${YEAR}-001-Acme-SARL.pdf`);
+  for (const s of ['Wail Consulting LLC', 'Acme SARL', `${YEAR}-001`, '12,50 €', '37,50 €', '450,00 €', '577,50 €', '477,50 €', 'FR76 3000']) {
+    expect(pdf.text).toContain(s);
+  }
+  expect(pdf.text).not.toContain('Ligne à supprimer');
+  expect(pdf.text).not.toMatch(/12\.5\b/);
+
+  await page.goto('documents/');
+  expect(await mainText(page)).toContain('577,50 €');
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exporter (CSV)' }).click()]);
+  const csvText = readFileSync((await csv.path())!, 'utf8');
+  expect(csvText.charCodeAt(0)).toBe(0xfeff); // Excel reconnaît les accents
+  expect(csvText).toContain('577,50');
+
+  await page.goto('./');
+  const dash = await mainText(page);
+  expect(dash).toContain('477,50 €'); // à encaisser
+  expect(dash).toContain('100,00 €'); // encaissé ce mois
+
+  await page.goto('stats/');
+  await expect(page.locator('svg[role="img"]')).toBeVisible();
+  await page.locator('svg[role="img"] rect[role="button"]').last().hover();
+  await expect(page.getByRole('status').filter({ hasText: 'Encaissé' })).toBeVisible();
+});
+
+test('client américain : devis → facture → avoir, en anglais et en dollars', async ({ page }) => {
+  await page.goto('clients/');
+  await page.getByLabel('Société (laisser vide pour un particulier)').fill('Globex Inc');
+  await page.getByLabel('Devise par défaut').selectOption('USD');
+  await page.getByLabel('Langue des documents').selectOption('en');
+  await page.getByRole('button', { name: 'Ajouter le client' }).click();
+  await page.locator('li', { hasText: 'Globex Inc' }).getByRole('button', { name: '+ Devis' }).click();
+  await page.waitForURL(/edit/);
+
+  await page.getByLabel('Désignation ligne 1').fill('Consulting');
+  await page.getByLabel('Quantité').first().fill('2');
+  await page.getByLabel('Prix unitaire HT').first().fill('1234,56');
+  await page.getByLabel('Désignation ligne 1').click();
+  await page.getByRole('button', { name: 'Finaliser et numéroter' }).click();
+  await expect(page.getByRole('heading', { name: `Devis ${YEAR}-001` })).toBeVisible();
+
+  let pdf = await downloadPdf(page);
+  expect(pdf.name).toMatch(/^Quote-/);
+  expect(pdf.text).toContain('$1,234.56');
+  expect(pdf.text).toContain('$2,469.12');
+  expect(pdf.text).not.toContain('€');
+  expect(pdf.text).not.toMatch(/VAT 0/); // pas de TVA : un seul « Total »
+
+  await page.getByRole('button', { name: 'Accepté → créer la facture' }).click();
+  await page.getByRole('button', { name: 'Finaliser et numéroter' }).click();
+  await expect(page.getByRole('heading', { name: `Facture ${YEAR}-001` })).toBeVisible();
+  pdf = await downloadPdf(page);
+  expect(pdf.name).toMatch(/^Invoice-/);
+  expect(pdf.text).toContain(`quote ${YEAR}-001`);
+
+  await page.getByRole('button', { name: 'Créer un avoir' }).click();
+  await page.waitForURL(/edit/);
+  await page.getByLabel('Quantité').first().fill('1');
+  await page.getByLabel('Désignation ligne 1').click();
+  await page.getByRole('button', { name: 'Finaliser et numéroter' }).click();
+  await expect(page.getByRole('heading', { name: `Avoir ${YEAR}-001` })).toBeVisible();
+  pdf = await downloadPdf(page);
+  expect(pdf.name).toMatch(/^Credit-note-/);
+
+  await page.goto('documents/');
+  expect(await mainText(page)).toMatch(/reste\s+1 234,56 \$/); // facture : 2 469,12 $ − avoir 1 234,56 $
+});
+
+test('l’appli s’ouvre hors ligne une fois installée', async ({ page, context }) => {
+  await page.goto('./');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  for (const p of ['./', 'documents/', 'stats/']) await page.goto(p);
+  await context.setOffline(true);
+  for (const p of ['./', 'documents/', 'stats/']) {
+    await page.goto(p);
+    await expect(page.locator('h1').first()).toBeVisible();
+  }
+  await context.setOffline(false);
+});
+
+// Dimensions et tactile d'un iPhone, rendu par Chromium.
+const { defaultBrowserType: _webkit, ...iPhone } = devices['iPhone 13'];
+
+test.describe('iPhone', () => {
+  test.use(iPhone);
+  for (const p of ['./', 'documents/', 'clients/', 'catalogue/', 'stats/', 'settings/']) {
+    test(`pas de défilement horizontal : ${p}`, async ({ page }) => {
+      await page.goto(p);
+      await expect(page.locator('h1').first()).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  }
+});

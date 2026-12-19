@@ -200,6 +200,7 @@ body::after {
   box-shadow: 0 0 28px -4px rgba(166, 139, 255, 0.65);
 }
 .btn-primary:active { transform: translateY(1px); }
+.btn-primary:disabled, .btn-ghost:disabled { opacity: 0.5; cursor: default; filter: none; transform: none; }
 
 .btn-ghost {
   background: rgba(255, 255, 255, 0.03);
@@ -230,11 +231,13 @@ body::after {
   padding: 3px 10px;
   white-space: nowrap;
 }
-.stamp-payee { color: var(--lime); background: rgba(110, 231, 168, 0.08); box-shadow: 0 0 14px -4px var(--lime); }
-.stamp-impayee { color: var(--magenta); background: rgba(255, 93, 162, 0.08); box-shadow: 0 0 14px -4px var(--magenta); }
-.stamp-envoyee { color: var(--cyan); background: rgba(61, 240, 228, 0.08); box-shadow: 0 0 14px -4px var(--cyan); }
+.stamp-payee, .stamp-acceptee, .stamp-facture { color: var(--lime); background: rgba(110, 231, 168, 0.08); box-shadow: 0 0 14px -4px var(--lime); }
+.stamp-retard { color: var(--magenta); background: rgba(255, 93, 162, 0.08); box-shadow: 0 0 14px -4px var(--magenta); }
+.stamp-partielle { color: #f5b54a; background: rgba(245, 181, 74, 0.08); box-shadow: 0 0 14px -4px #f5b54a; }
+.stamp-envoyee, .stamp-emis { color: var(--cyan); background: rgba(61, 240, 228, 0.08); box-shadow: 0 0 14px -4px var(--cyan); }
 .stamp-brouillon { color: var(--muted); border-style: dashed; }
-.stamp-annulee { color: var(--faded); text-decoration: line-through; }
+.stamp-annulee, .stamp-refusee, .stamp-expire { color: var(--faded); }
+.stamp-annulee { text-decoration: line-through; }
 
 /* Afficheurs numériques */
 .amount {

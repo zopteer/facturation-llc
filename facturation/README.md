@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Facturation Wail — code
 
-## Getting Started
+Next.js (export statique, `output: 'export'`), React 19, Tailwind v4,
+`@react-pdf/renderer` pour les PDF. Aucune base de données : tout est dans le
+`localStorage` du navigateur (`src/lib/db.ts`).
 
-First, run the development server:
+## Commandes
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # http://localhost:3000
+npm test         # tests unitaires + rendu des 20 modèles de PDF (vitest)
+npm run e2e      # parcours complets dans Chromium (Playwright, sur le site exporté)
+npm run lint
+npm run build    # export statique dans out/
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`npm run e2e` construit le site avec le chemin de base `/facturation-wail`, puis le
+sert comme GitHub Pages. Si Chromium est déjà installé ailleurs :
+`PW_CHROMIUM=/chemin/vers/chromium npm run e2e`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Organisation
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Fichier | Rôle |
+|---|---|
+| `src/lib/db.ts` | Stockage, migration des anciennes données, numérotation, paiements, avoirs, sauvegarde |
+| `src/lib/money.ts` | Montants en centimes, formatage FR/EN, saisie à virgule, totaux et TVA |
+| `src/lib/finance.ts` | Reste à payer, échéance, statut affiché (en retard, partiel…) |
+| `src/lib/pdfModel.ts` | Tous les textes du PDF, déjà formatés (commun aux 20 modèles) |
+| `src/components/DocumentPdf.tsx` | Les 5 mises en page PDF |
+| `src/lib/report.ts` | Tableau de bord, statistiques, export CSV |
+| `public/sw.js` | Service worker : appli utilisable hors ligne |
 
-## Learn More
+## Déploiement
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`.github/workflows/deploy-pages.yml` publie sur GitHub Pages à chaque push sur
+`master`. Le chemin de base suit le nom du dépôt (`/${{ github.event.repository.name }}`).

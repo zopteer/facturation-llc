@@ -28,15 +28,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: facturation/package-lock.json
       - run: npm ci
       - name: Build (export statique)
         run: npm run build
         env:
-          # Le site est servi sous https://<user>.github.io/facturation-llc/
-          NEXT_PUBLIC_BASE_PATH: /facturation-llc
+          # Le site est servi sous https://<user>.github.io/<nom-du-dépôt>/
+          # (suit automatiquement un renommage du dépôt).
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: facturation/out

@@ -1,63 +1,127 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import Link from 'next/link';
-import { listDocuments, getLines } from '@/lib/db';
-import { computeTotals, formatCents, type Currency } from '@/lib/money';
-import { STATUS_LABELS, documentName, stampClass } from '@/lib/labels';
-import type { DocumentRow } from '@/lib/types';
+import { useRouter } from 'next/navigation';
+import { createDraft, getSettings, hasAnyData, linesByDocument, listDocuments } from '@/lib/db';
+import { daysBetween } from '@/lib/dates';
+import { documentName } from '@/lib/labels';
+import { formatMoney, type Currency } from '@/lib/money';
+import { overview, summarize, type ByCurrency } from '@/lib/report';
+import { useStore, useToday } from '@/lib/useStore';
+import { Notice, StatusBadge } from '@/components/ui';
+
+function Amounts({ v, className = '' }: { v: ByCurrency; className?: string }) {
+  const parts = (Object.keys(v) as Currency[]).filter((c) => c === 'EUR' || v[c] !== 0);
+  return (
+    <span className={`amount ${className}`}>
+      {parts.map((c, i) => <span key={c}>{i > 0 && <span className="text-faded"> + </span>}{formatMoney(v[c], c)}</span>)}
+    </span>
+  );
+}
+
+function Kpi({ label, children, hint, tone }: { label: string; children: React.ReactNode; hint?: React.ReactNode; tone?: 'alert' | 'good' }) {
+  return (
+    <div className="card p-4">
+      <p className="eyebrow mb-2">{label}</p>
+      <p className={`readout text-xl font-semibold sm:text-2xl ${tone === 'alert' ? 'text-margin' : tone === 'good' ? 'text-lime' : 'text-sheet'}`}>{children}</p>
+      {hint ? <p className="mt-1 text-xs text-sepia">{hint}</p> : null}
+    </div>
+  );
+}
 
 export default function Dashboard() {
-  const [unpaidByCurrency, setUnpaidByCurrency] = useState<Record<Currency, number>>({ EUR: 0, USD: 0 });
-  const [recent, setRecent] = useState<DocumentRow[]>([]);
+  const router = useRouter();
+  const today = useToday();
+  const store = useStore(() => ({ docs: listDocuments(), lines: linesByDocument(), settings: getSettings(), hasData: hasAnyData() }));
+  const rows = useMemo(() => (store && today ? summarize(store.docs, store.lines, today) : null), [store, today]);
 
-  useEffect(() => {
-    const all = listDocuments();
-    const totals: Record<Currency, number> = { EUR: 0, USD: 0 };
-    all
-      .filter((d) => d.type === 'facture' && d.status === 'impayee')
-      .forEach((d) => {
-        const t = computeTotals(
-          getLines(d.id).map((l) => ({ quantity: Number(l.quantity), unitPriceCents: l.unit_price_cents })),
-          d.vat_na ? 0 : Number(d.vat_rate));
-        totals[d.currency] += t.totalTTCCents;
-      });
-    setUnpaidByCurrency(totals);
-    setRecent(all.slice(0, 5));
-  }, []);
-
-  const unpaidTotal = unpaidByCurrency.EUR + unpaidByCurrency.USD;
+  if (!store || !rows) return <p className="text-sepia">Chargement…</p>;
+  const o = overview(rows, today);
+  const overdue = rows.filter((r) => r.status.key === 'retard').sort((a, b) => b.daysLate - a.daysLate).slice(0, 5);
+  const recent = rows.slice(0, 6);
+  const lastBackup = store.settings.last_backup_at;
+  const backupAge = lastBackup ? daysBetween(lastBackup.slice(0, 10), today) : Infinity;
+  const profileMissing = !store.settings.company_name.trim();
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <h1 className="page-title">Tableau de bord</h1>
-      <div className="card mb-8 p-5">
-        <p className="eyebrow mb-2">Impayés</p>
-        <p className={`amount readout text-4xl ${unpaidTotal > 0 ? 'text-margin' : 'text-sheet'}`}>
-          {formatCents(unpaidByCurrency.EUR, 'EUR')}
-          {unpaidByCurrency.USD > 0 && <> + {formatCents(unpaidByCurrency.USD, 'USD')}</>}
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="page-title mb-0">Tableau de bord</h1>
+        <div className="flex gap-2 pb-1">
+          <button onClick={() => router.push(`/documents/edit?id=${createDraft('facture')}`)} className="btn-primary">+ Facture</button>
+          <button onClick={() => router.push(`/documents/edit?id=${createDraft('devis')}`)} className="btn-ghost">+ Devis</button>
+        </div>
+      </div>
+
+      {profileMissing && (
+        <Notice tone="warn">
+          Commencez par renseigner votre société (nom, adresse, IBAN, logo) : <Link href="/settings" className="link">ouvrir les Réglages</Link>.
+        </Notice>
+      )}
+      {store.hasData && backupAge > 14 && (
+        <Notice tone="warn">
+          {lastBackup ? `Dernière sauvegarde il y a ${backupAge} jours.` : 'Aucune sauvegarde de vos données pour l’instant.'}{' '}
+          Vos factures ne vivent que dans ce navigateur : <Link href="/settings#sauvegarde" className="link">télécharger une sauvegarde</Link>.
+        </Notice>
+      )}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="À encaisser" hint="Factures envoyées non soldées"><Amounts v={o.outstanding} /></Kpi>
+        <Kpi label="En retard" tone={o.overdueCount ? 'alert' : undefined}
+          hint={o.overdueCount ? `${o.overdueCount} facture${o.overdueCount > 1 ? 's' : ''} échue${o.overdueCount > 1 ? 's' : ''}` : 'Aucune facture échue'}>
+          <Amounts v={o.overdue} />
+        </Kpi>
+        <Kpi label="Encaissé ce mois" tone="good"><Amounts v={o.collectedThisMonth} /></Kpi>
+        <Kpi label={`CA HT ${today.slice(0, 4)}`} hint={<Link href="/stats" className="link">Voir les statistiques</Link>}>
+          <Amounts v={o.invoicedThisYear} />
+        </Kpi>
+      </div>
+
+      {overdue.length > 0 && (
+        <section>
+          <p className="eyebrow mb-3">À relancer</p>
+          <ul className="card divide-y divide-line">
+            {overdue.map((r) => (
+              <li key={r.doc.id} className="row-hover flex flex-wrap items-center justify-between gap-3 p-4">
+                <Link href={`/documents/edit?id=${r.doc.id}`} className="min-w-0 flex-1">
+                  <span className="link">{documentName(r.doc)}</span>
+                  <span className="block text-sm text-sepia">{r.clientName || 'Sans client'} · échue depuis {r.daysLate} j</span>
+                </Link>
+                <span className="amount font-semibold text-margin">{formatMoney(r.balanceCents, r.doc.currency)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {o.pendingQuotes > 0 && (
+        <p className="text-sm text-sepia">
+          {o.pendingQuotes} devis en attente de réponse (<Amounts v={o.pendingQuotesAmount} /> HT) —{' '}
+          <Link href="/documents" className="link">voir</Link>
         </p>
-      </div>
-      <p className="eyebrow mb-3">Derniers documents</p>
-      <ul className="card divide-y divide-line">
-        {recent.map((d) => (
-          <li key={d.id} className="row-hover flex items-center justify-between gap-3 p-4">
-            <Link href={`/documents/edit?id=${d.id}`} className="link">
-              {documentName(d)}
-            </Link>
-            <span className={stampClass(d.status)}>{STATUS_LABELS[d.status]}</span>
-          </li>
-        ))}
-        {recent.length === 0 && (
-          <li className="p-4 text-sm text-sepia">
-            Aucun document pour l’instant — créez votre première facture.
-          </li>
+      )}
+
+      <section>
+        <p className="eyebrow mb-3">Derniers documents</p>
+        <ul className="card divide-y divide-line">
+          {recent.map((r) => (
+            <li key={r.doc.id} className="row-hover flex flex-wrap items-center justify-between gap-3 p-4">
+              <Link href={`/documents/edit?id=${r.doc.id}`} className="min-w-0 flex-1">
+                <span className="link">{documentName(r.doc)}</span>
+                <span className="block text-sm text-sepia">{r.clientName || 'Sans client'}</span>
+              </Link>
+              <span className="amount text-sm">{formatMoney(r.totals.totalTTCCents, r.doc.currency)}</span>
+              <StatusBadge status={r.status} />
+            </li>
+          ))}
+          {recent.length === 0 && (
+            <li className="p-4 text-sm text-sepia">Aucun document pour l’instant — créez votre première facture.</li>
+          )}
+        </ul>
+        {recent.length > 0 && (
+          <div className="mt-4"><Link href="/documents" className="btn-ghost inline-block">Voir tous les documents</Link></div>
         )}
-      </ul>
-      <div className="mt-6">
-        <Link href="/documents" className="btn-primary inline-block">
-          Voir tous les documents
-        </Link>
-      </div>
+      </section>
     </div>
   );
 }
