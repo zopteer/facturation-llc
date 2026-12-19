@@ -227,6 +227,42 @@ describe('avoirs', () => {
   });
 });
 
+describe('corrections après finalisation', () => {
+  it('rouvrir un avoir remet la facture qu’il avait annulée à « envoyée »', () => {
+    const id = invoice(20000);
+    const credit = db.createCreditNote(id);
+    db.sendDocument(credit);
+    expect(db.getDocument(id)!.status).toBe('annulee');
+    expect(db.reopenDocument(credit)).toBe(true);
+    const doc = db.getDocument(id)!;
+    expect(doc.status).toBe('envoyee');
+    expect(db.documentBalance(doc)).toBe(20000);
+    db.sendDocument(credit); // refinalisé : la facture est de nouveau annulée
+    expect(db.getDocument(id)!.status).toBe('annulee');
+  });
+
+  it('rouvrir un avoir qui soldait une facture partiellement payée la rouvre', () => {
+    const id = invoice(20000);
+    db.addPayment(id, { date: '2026-03-01', amount_cents: 15000, method: 'virement', note: '' });
+    const credit = db.createCreditNote(id);
+    db.updateLine(db.getLines(credit)[0].id, { unit_price_cents: 5000 });
+    db.sendDocument(credit);
+    expect(db.getDocument(id)!.status).toBe('payee');
+    db.reopenDocument(credit);
+    const doc = db.getDocument(id)!;
+    expect(doc.status).toBe('envoyee');
+    expect(doc.paid_at).toBeNull();
+    expect(db.documentBalance(doc)).toBe(5000);
+  });
+
+  it('une facture payée ne se déverrouille pas (même sans détail de paiement)', () => {
+    seedV1();
+    db.updateDocument('d1', { status: 'payee', paid_at: '2026-02-01' }); // ancienne facture payée
+    expect(db.reopenDocument('d1')).toBe(false);
+    expect(db.getDocument('d1')!.status).toBe('payee');
+  });
+});
+
 describe('devis', () => {
   it('devis accepté → facture avec les mêmes lignes', () => {
     const q = db.createDraft('devis');

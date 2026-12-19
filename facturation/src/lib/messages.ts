@@ -1,5 +1,6 @@
 // Textes d'e-mail pré-rédigés : envoi d'un document et relance d'impayé.
 import { formatDate } from './dates';
+import { effectiveDueDate } from './finance';
 import { pdfLabels } from './i18n';
 import { formatMoney } from './money';
 import type { DocumentRow, SettingsRow } from './types';
@@ -50,14 +51,14 @@ export function reminderEmail(doc: DocumentRow, balanceCents: number, settings: 
   const company = settings.company_name || '';
   const iban = settings.iban ? (doc.lang === 'en' ? `\nIBAN: ${settings.iban}` : `\nIBAN : ${settings.iban}`) : '';
   if (doc.lang === 'en') {
-    const late = daysLate > 0 ? `, which was due on ${formatDate(doc.due_date, 'en')}` : '';
+    const late = daysLate > 0 ? `, which was due on ${formatDate(effectiveDueDate(doc), 'en')}` : '';
     return {
       to: doc.client_snapshot?.email ?? '',
       subject: `Payment reminder — invoice ${doc.numero ?? ''}`,
       body: `${greeting(doc)}\n\nUnless I am mistaken, invoice ${doc.numero ?? ''}${late} has not been paid yet. The outstanding balance is ${amount}.\n\nCould you please arrange the payment at your earliest convenience?${iban}\n\nIf you have already paid, please disregard this message.\n\nBest regards,\n${company}`,
     };
   }
-  const late = daysLate > 0 ? `, arrivée à échéance le ${formatDate(doc.due_date, 'fr')},` : '';
+  const late = daysLate > 0 ? `, arrivée à échéance le ${formatDate(effectiveDueDate(doc), 'fr')},` : '';
   return {
     to: doc.client_snapshot?.email ?? '',
     subject: `Relance — facture ${doc.numero ?? ''}`,
@@ -66,5 +67,6 @@ export function reminderEmail(doc: DocumentRow, balanceCents: number, settings: 
 }
 
 export function mailtoUrl(d: EmailDraft): string {
-  return `mailto:${encodeURIComponent(d.to)}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
+  // L'adresse reste lisible (certaines messageries ne décodent pas « %40 »).
+  return `mailto:${encodeURIComponent(d.to.trim()).replace(/%40/g, '@')}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
 }

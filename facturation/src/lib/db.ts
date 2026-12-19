@@ -469,12 +469,26 @@ export function sendDocument(id: string): void {
   if (doc.type === 'avoir' && doc.invoice_id) settleInvoice(doc.invoice_id);
 }
 
-/** Repasse un document envoyé en brouillon pour le corriger (numéro conservé). */
+/**
+ * Repasse un document envoyé en brouillon pour le corriger (numéro conservé).
+ * Impossible pour une facture payée ou annulée : on corrige alors par un avoir.
+ */
 export function reopenDocument(id: string): boolean {
   const doc = getDocument(id);
   if (!doc || doc.status === 'brouillon' || doc.payments.length > 0) return false;
+  if (doc.type === 'facture' && (doc.status === 'payee' || doc.status === 'annulee')) return false;
   updateDocument(id, { status: 'brouillon' });
+  // Un avoir remis en brouillon ne compte plus : la facture qu'il soldait redevient due.
+  if (doc.type === 'avoir' && doc.invoice_id) unsettleInvoice(doc.invoice_id);
   return true;
+}
+
+/** Inverse de settleInvoice : la facture redevient « envoyée » s'il reste un montant dû. */
+function unsettleInvoice(invoiceId: string): void {
+  const doc = getDocument(invoiceId);
+  if (!doc || doc.type !== 'facture' || (doc.status !== 'payee' && doc.status !== 'annulee')) return;
+  const due = documentTotal(doc) - paidCents(doc) - creditedCents(doc.id);
+  if (due > 0) updateDocument(invoiceId, { status: 'envoyee', paid_at: null });
 }
 
 export function setStatus(id: string, status: DocumentStatus): void {

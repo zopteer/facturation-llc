@@ -32,6 +32,15 @@ jobs:
           cache: npm
           cache-dependency-path: facturation/package-lock.json
       - run: npm ci
+      # Garde-fou : si un seul test échoue, le site n'est pas mis à jour.
+      - name: Vérification du code (TypeScript + lint)
+        run: npx tsc --noEmit && npm run lint
+      - name: Tests (calculs, stockage, 20 modèles de PDF)
+        run: npm test
+      - name: Navigateur pour les tests de bout en bout
+        run: npx playwright install --with-deps chromium
+      - name: Tests de bout en bout (parcours complets dans Chromium)
+        run: npm run e2e
       - name: Build (export statique)
         run: npm run build
         env:

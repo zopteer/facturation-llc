@@ -316,7 +316,8 @@ function Editor() {
           {doc.status !== 'brouillon' && (
             <button className={btn} onClick={() => router.push(`/documents/edit?id=${db.duplicateDocument(doc.id)}`)}>Dupliquer</button>
           )}
-          {doc.status !== 'brouillon' && doc.payments.length === 0 && doc.status !== 'annulee' && (
+          {doc.status !== 'brouillon' && doc.payments.length === 0
+            && !(doc.type === 'facture' && (doc.status === 'payee' || doc.status === 'annulee')) && (
             <button className={btn} onClick={() => {
               if (confirm(`Déverrouiller pour modifier ? ${label} garde son numéro ${doc.numero}. Pensez à renvoyer la version corrigée à votre client.`)) {
                 db.reopenDocument(doc.id);
@@ -340,9 +341,9 @@ function Editor() {
         <Notice>
           {{ facture: 'Cette facture est finalisée', devis: 'Ce devis est finalisé', avoir: 'Cet avoir est finalisé' }[doc.type]} : son contenu est verrouillé
           (numéro {doc.numero}). La langue et le modèle du PDF restent modifiables.
-          {doc.payments.length === 0 && doc.status !== 'annulee'
-            ? ' Pour corriger une erreur, utilisez « Modifier ».'
-            : doc.payments.length > 0 ? ' Pour corriger une erreur après paiement, créez un avoir.' : ''}
+          {doc.type === 'facture' && (doc.payments.length > 0 || doc.status === 'payee')
+            ? ' Pour corriger une erreur après paiement, créez un avoir.'
+            : doc.status !== 'annulee' ? ' Pour corriger une erreur, utilisez « Modifier ».' : ''}
         </Notice>
       )}
       {related.length > 0 && (

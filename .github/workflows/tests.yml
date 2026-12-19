@@ -1,0 +1,36 @@
+name: Tests
+
+# Lance tous les tests à chaque push sur une branche de travail et sur
+# chaque pull request. (Sur master, ils font partie du déploiement.)
+
+on:
+  push:
+    branches-ignore: [master]
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: facturation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: facturation/package-lock.json
+      - run: npm ci
+      - name: Vérification du code (TypeScript + lint)
+        run: npx tsc --noEmit && npm run lint
+      - name: Tests (calculs, stockage, 20 modèles de PDF)
+        run: npm test
+      - name: Navigateur pour les tests de bout en bout
+        run: npx playwright install --with-deps chromium
+      - name: Tests de bout en bout (parcours complets dans Chromium)
+        run: npm run e2e
