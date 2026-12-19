@@ -1,4 +1,4 @@
-// Test de CHAQUE modèle de facture : les 20 modèles sont générés en
+// Test de CHAQUE modèle de facture : les 30 modèles sont générés en
 // français et en anglais avec des données « pièges » (gros montants,
 // décimales, longues descriptions, remises, multi-TVA, plusieurs pages…),
 // puis relus pour vérifier :
@@ -6,12 +6,13 @@
 //   - que chaque montant est présent, juste, et jamais coupé en deux ;
 //   - que les lignes vides ne sont pas imprimées ;
 //   - que les pages suivantes gardent leur marge du haut.
+import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { renderToBuffer } from '@react-pdf/renderer';
-import { DocumentPdf } from './DocumentPdf';
 import { buildPdfModel } from '@/lib/pdfModel';
-import { TEMPLATES } from '@/lib/templates';
+import { COLORS, LAYOUTS, TEMPLATES, getTemplate, normalizeTemplateId } from '@/lib/templates';
+import { DocumentPdf, NEUTRAL, bandSecondary as bandSecondaryColor, mix } from './DocumentPdf';
 import type { DocumentLineRow, DocumentRow, Lang, SettingsRow } from '@/lib/types';
 
 /* ---------------------------------------------------------------- */
@@ -54,7 +55,7 @@ const SETTINGS: SettingsRow = {
   iban: 'FR76 3000 6000 0112 3456 7890 189', bic: 'AGRIFRPP882', payment_other: 'PayPal : pay@zopteer-consulting.com',
   footer_default: 'Merci pour votre confiance.', legal_mentions: 'Zopteer Consulting LLC — Delaware limited liability company',
   late_penalty_enabled: true, default_currency: 'EUR', default_lang: 'fr', default_vat_rate: 20,
-  default_due_days: 30, default_quote_days: 30, default_template: 'moderne-noir', last_backup_at: null,
+  default_due_days: 30, default_quote_days: 30, default_template: 'essentiel-indigo', last_backup_at: null,
 };
 
 function makeDoc(over: Partial<DocumentRow>): DocumentRow {
@@ -70,7 +71,7 @@ function makeDoc(over: Partial<DocumentRow>): DocumentRow {
     issue_date: '2026-12-19', due_date: '2027-01-18', due_on_receipt: false, currency: 'EUR', lang: 'fr',
     vat_rate: 20, vat_na: false, discount_type: 'percent', discount_value: 10, status: 'envoyee',
     payment_cheque: true, payment_transfer: true, subject: 'Refonte complète du site et de l’application mobile',
-    notes: 'Acompte de 30 % à la commande. Le solde à la livraison.', footer: '', template: 'moderne-noir',
+    notes: 'Acompte de 30 % à la commande. Le solde à la livraison.', footer: '', template: 'essentiel-indigo',
     quote_id: null, invoice_id: null, payments: [], sent_at: null, paid_at: null, created_at: '',
     ...over,
   };
@@ -99,7 +100,7 @@ const MANY: DocumentLineRow[] = Array.from({ length: 42 }, (_, i) =>
 /* ---------------------------------------------------------------- */
 
 interface Item { str: string; x: number; y: number; w: number; h: number }
-interface Page { items: Item[]; width: number; height: number }
+interface Page { items: Item[]; spaces: Item[]; width: number; height: number }
 
 async function readPdf(buffer: Buffer): Promise<Page[]> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -112,15 +113,20 @@ async function readPdf(buffer: Buffer): Promise<Page[]> {
     const [, , width, height] = page.view;
     const content = await page.getTextContent();
     const items: Item[] = [];
+    const spaces: Item[] = [];
     for (const it of content.items) {
-      if (!('str' in it) || !it.str.trim()) continue;
+      if (!('str' in it)) continue;
       const size = Math.hypot(it.transform[2], it.transform[3]) || it.height;
-      items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: size });
+      const item = { str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: size };
+      (it.str.trim() ? items : spaces).push(item);
     }
-    pages.push({ items, width, height });
+    pages.push({ items, spaces, width, height });
   }
   return pages;
 }
+
+/** Sans espaces ni casse : les libellés en capitales espacées (« M O N TA N T ») se lisent quand même. */
+const squash = (x: string) => x.replace(/\s+/g, '').toUpperCase();
 
 /** Espaces insécables → espaces simples (le lecteur PDF les rend ainsi). */
 const norm = (s: string) => s.replace(/[\u00A0\u202F]/g, ' ');
@@ -135,6 +141,13 @@ function visualLines(p: Page): string[] {
   return [...rows.values()].map((r) => norm(r.sort((a, b) => a.x - b.x).map((i) => i.str).join(' ')));
 }
 
+/** Deux morceaux d'une même phrase (« 12,5 » + espace + « jours ») : pas une collision. */
+function sameText(p: Page, a: Item, b: Item): boolean {
+  const [l, r] = a.x <= b.x ? [a, b] : [b, a];
+  if (l.str.endsWith(' ') || r.str.startsWith(' ')) return true;
+  return p.spaces.some((s) => Math.abs(s.y - l.y) < 1 && s.x >= l.x + l.w - 1 && s.x + s.w <= r.x + 1);
+}
+
 function overlaps(p: Page): string[] {
   const problems: string[] = [];
   const box = (i: Item) => ({ x1: i.x, x2: i.x + i.w, y1: i.y - i.h * 0.2, y2: i.y + i.h * 0.75 });
@@ -145,7 +158,7 @@ function overlaps(p: Page): string[] {
       const iy = Math.min(A.y2, B.y2) - Math.max(A.y1, B.y1);
       if (ix > 1.5 && iy > 1.5) {
         problems.push(`« ${p.items[a].str} » chevauche « ${p.items[b].str} »`);
-      } else if (Math.abs(p.items[a].y - p.items[b].y) < 1 && ix > -2) {
+      } else if (Math.abs(p.items[a].y - p.items[b].y) < 1 && ix > -2 && !sameText(p, p.items[a], p.items[b])) {
         // Même ligne de base : deux cellules ne doivent jamais se toucher.
         problems.push(`« ${p.items[a].str} » colle à « ${p.items[b].str} »`);
       }
@@ -162,6 +175,9 @@ function outOfPage(p: Page): string[] {
 
 async function check(doc: DocumentRow, lines: DocumentLineRow[], extras: Parameters<typeof buildPdfModel>[3] = {}) {
   const buffer = await renderToBuffer(<DocumentPdf doc={doc} lines={lines} settings={SETTINGS} extras={extras} />);
+  if (process.env.DEBUG_PDF_DIR) {
+    writeFileSync(`${process.env.DEBUG_PDF_DIR}/${doc.template}-${doc.lang}-${doc.type}-${lines.length}.pdf`, buffer);
+  }
   const pages = await readPdf(buffer);
   const model = buildPdfModel(doc, lines, SETTINGS, extras);
   const problems = pages.flatMap((p, i) => [...overlaps(p), ...outOfPage(p)].map((e) => `page ${i + 1} : ${e}`));
@@ -173,7 +189,6 @@ async function check(doc: DocumentRow, lines: DocumentLineRow[], extras: Paramet
   for (const a of amounts) {
     if (!allLines.some((l) => l.includes(norm(a)))) problems.push(`montant introuvable ou coupé : ${a}`);
   }
-  const squash = (x: string) => x.replace(/\s+/g, '').toUpperCase();
   if (!squash(text).includes(squash(model.title))) problems.push(`titre absent : ${model.title}`);
   if (process.env.DEBUG_PDF && problems.length) console.log(doc.template, doc.lang, doc.type, problems.slice(0, 14).join("\n"));
   return { pages, text, model, problems };
@@ -207,7 +222,7 @@ describe.each(TEMPLATES.map((t) => t.id))('modèle %s', (template) => {
   });
 });
 
-describe.each(['moderne', 'minimal', 'bandeau', 'laterale', 'elegant'])('mise en page %s', (layout) => {
+describe.each(LAYOUTS.map((l) => l.id))('mise en page %s', (layout) => {
   const template = `${layout}-noir`;
 
   it.each(LANGS)('plusieurs pages (%s) : marges, numéros de page, totaux', async (lang) => {
@@ -227,7 +242,7 @@ describe.each(['moderne', 'minimal', 'bandeau', 'laterale', 'elegant'])('mise en
     });
     const { problems, text, model } = await check(doc, SIMPLE, { creditedCents: 5000 });
     expect(problems).toEqual([]);
-    expect(text).toContain(lang === 'fr' ? 'Reste à payer' : 'Balance due');
+    expect(squash(text)).toContain(squash(lang === 'fr' ? 'Reste à payer' : 'Balance due'));
     expect(model.totals.at(-1)?.kind).toBe('grand');
   });
 
@@ -237,6 +252,99 @@ describe.each(['moderne', 'minimal', 'bandeau', 'laterale', 'elegant'])('mise en
     expect(avoir.text).toContain(lang === 'fr' ? 'Avoir sur la facture 2026-003' : 'Credit note for invoice 2026-003');
     const devis = await check(makeDoc({ template, lang, type: 'devis', numero: null }), COMPLEX);
     expect(devis.problems).toEqual([]);
-    expect(devis.text).toContain(lang === 'fr' ? 'Valable jusqu’au' : 'Valid until');
+    expect(squash(devis.text)).toContain(squash(lang === 'fr' ? 'Valable jusqu’au' : 'Valid until'));
+  });
+});
+
+/* ---------------------------------------------------------------- */
+/* Montant mis en avant, pastille « payée », polices                 */
+/* ---------------------------------------------------------------- */
+
+describe.each(LAYOUTS.map((l) => l.id))('montant dû et pastille : %s', (layout) => {
+  const template = `${layout}-indigo`;
+
+  it('facture envoyée : montant dû et échéance en toutes lettres', async () => {
+    const { problems, text, model } = await check(makeDoc({ template, lang: 'fr' }), SIMPLE);
+    expect(problems).toEqual([]);
+    expect(model.hero.label).toBe('Montant dû');
+    expect(text).toContain('à régler avant le 18 janvier 2027');
+    expect(model.badge).toBe('');
+  });
+
+  it('facture payée : pastille « Paid » et date de règlement', async () => {
+    const doc = makeDoc({
+      template, lang: 'en', status: 'payee', paid_at: '2026-12-28',
+      payments: [{ id: 'p1', date: '2026-12-28', amount_cents: 162000, method: 'virement', note: '' }],
+    });
+    const { problems, text, model } = await check(doc, SIMPLE);
+    expect(problems).toEqual([]);
+    expect(model.badge).toBe('Paid');
+    expect(squash(text)).toContain('PAID');
+    expect(text).toContain('paid on December 28, 2026');
+  });
+
+  it('polices modernes intégrées au PDF', async () => {
+    const buffer = await renderToBuffer(<DocumentPdf doc={makeDoc({ template })} lines={SIMPLE} settings={SETTINGS} />);
+    const raw = buffer.toString('latin1');
+    expect(raw).toMatch(/\+Inter/);
+    expect(raw).not.toMatch(/\/BaseFont \/(Helvetica|Times)/);
+    if (layout === 'tech') expect(raw).toMatch(/\+GeistMono/);
+    if (layout === 'signature') expect(raw).toMatch(/\+InstrumentSerif/);
+  });
+});
+
+/* ---------------------------------------------------------------- */
+/* Couleurs : lisibles (contraste WCAG ≥ 4,5:1 pour du texte)        */
+/* ---------------------------------------------------------------- */
+
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+describe('couleurs des modèles', () => {
+  it.each(COLORS.map((c) => [c.label, c] as const))('%s : texte lisible partout', (_label, c) => {
+    expect(contrast(c.accent, NEUTRAL.white)).toBeGreaterThanOrEqual(4.5);   // accent sur blanc / blanc sur accent
+    expect(contrast(c.accent2, NEUTRAL.white)).toBeGreaterThanOrEqual(4.5);  // fin du dégradé
+    expect(contrast(c.accent, c.tint)).toBeGreaterThanOrEqual(4.5);          // pastille du titre (Carte)
+    expect(contrast(NEUTRAL.muted, c.tint)).toBeGreaterThanOrEqual(4.5);     // encadré paiement (Carte)
+    const secondary = bandSecondaryColor(c.accent);
+    for (const bg of [c.accent, c.accent2, mix(c.accent, c.accent2, 0.5)]) {
+      expect(contrast(secondary, bg)).toBeGreaterThanOrEqual(4.5);           // texte du bandeau (Impact)
+    }
+  });
+
+  it('gris du texte lisibles sur blanc et sur les fonds gris', () => {
+    for (const fg of [NEUTRAL.ink, NEUTRAL.ink2, NEUTRAL.muted]) {
+      for (const bg of [NEUTRAL.white, NEUTRAL.soft, NEUTRAL.softer]) {
+        expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+});
+
+describe('liste des modèles', () => {
+  it('5 mises en page × 6 couleurs, identifiants uniques', () => {
+    expect(TEMPLATES).toHaveLength(LAYOUTS.length * COLORS.length);
+    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
+  });
+
+  it('les anciens modèles sont convertis vers le modèle moderne le plus proche', () => {
+    expect(normalizeTemplateId('moderne-noir')).toBe('essentiel-noir');
+    expect(normalizeTemplateId('minimal-rouge')).toBe('essentiel-corail');
+    expect(normalizeTemplateId('bandeau-prune')).toBe('impact-violet');
+    expect(normalizeTemplateId('laterale-vert')).toBe('carte-emeraude');
+    expect(normalizeTemplateId('elegant-sepia')).toBe('signature-noir');
+    expect(normalizeTemplateId('tech-bleu')).toBe('tech-bleu');
+    expect(normalizeTemplateId('inconnu')).toBe('essentiel-indigo');
+    expect(normalizeTemplateId(null)).toBe('essentiel-indigo');
+    expect(getTemplate('moderne-bordeaux').id).toBe('essentiel-corail');
   });
 });

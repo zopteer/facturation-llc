@@ -28,7 +28,7 @@ jobs:
       - run: npm ci
       - name: Vérification du code (TypeScript + lint)
         run: npx tsc --noEmit && npm run lint
-      - name: Tests (calculs, stockage, 20 modèles de PDF)
+      - name: Tests (calculs, stockage, 30 modèles de PDF)
         run: npm test
       - name: Navigateur pour les tests de bout en bout
         run: npx playwright install --with-deps chromium

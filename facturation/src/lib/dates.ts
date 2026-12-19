@@ -49,6 +49,13 @@ export function formatDate(iso: string | null | undefined, lang: Lang = 'fr'): s
 }
 
 /** « 2026-12 » → « déc. 2026 ». */
+/** Date en toutes lettres : « 18 janvier 2027 » / « January 18, 2027 ». */
+export function formatDateLong(iso: string | null | undefined, lang: Lang = 'fr'): string {
+  const d = iso ? parseISO(iso.slice(0, 10)) : null;
+  if (!d) return '—';
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+}
+
 export function formatMonth(ym: string, lang: Lang = 'fr'): string {
   const d = parseISO(`${ym}-01`);
   if (!d) return ym;

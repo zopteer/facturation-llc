@@ -174,6 +174,55 @@ test('l’appli s’ouvre hors ligne une fois installée', async ({ page, contex
   await context.setOffline(false);
 });
 
+test('hors ligne dès la première visite : client, facture et PDF', async ({ page, context }) => {
+  await page.goto('./');
+  await page.evaluate(() => navigator.serviceWorker.ready); // tout le site est alors en cache
+  await context.setOffline(true);
+
+  await page.goto('clients/'); // page jamais ouverte en ligne
+  await page.getByLabel('Société (laisser vide pour un particulier)').fill('Hors Ligne SAS');
+  await page.getByRole('button', { name: 'Ajouter le client' }).click();
+  await page.locator('li', { hasText: 'Hors Ligne SAS' }).getByRole('button', { name: '+ Facture' }).click();
+  await page.waitForURL(/edit/);
+  await page.getByLabel('Désignation ligne 1').fill('Audit');
+  await page.getByLabel('Prix unitaire HT').first().fill('800');
+  await page.getByLabel('Désignation ligne 1').click();
+  await page.reload(); // facture rouverte sans réseau
+
+  await expect(page.getByLabel('Désignation ligne 1')).toHaveValue('Audit');
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Télécharger le PDF' }).click(),
+  ]);
+  const file = (await dl.path())!;
+  const text = await pdfText(file);
+  expect(text).toContain('Hors Ligne SAS');
+  expect(text).toContain('800,00 €');
+  expect(readFileSync(file).toString('latin1')).toContain('+Inter'); // police moderne intégrée
+
+  await page.goto('settings/'); // vignettes des modèles disponibles hors ligne
+  const img = page.getByRole('radiogroup', { name: 'Mise en page' }).locator('img').last();
+  await img.scrollIntoViewIfNeeded();
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await context.setOffline(false);
+});
+
+test('choix du modèle : aperçus visibles et choix enregistré', async ({ page }) => {
+  await page.goto('settings/');
+  const layouts = page.getByRole('radiogroup', { name: 'Mise en page' });
+  await expect(layouts.getByRole('radio')).toHaveCount(5);
+  for (const img of await layouts.locator('img').all()) {
+    await img.scrollIntoViewIfNeeded(); // images chargées à l'affichage
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  }
+  await layouts.getByRole('radio', { name: /Signature/ }).click();
+  await page.getByRole('radiogroup', { name: 'Couleur du modèle' }).getByRole('radio', { name: 'Émeraude' }).click();
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole('radiogroup', { name: 'Mise en page' }).getByRole('radio', { name: /Signature/ })).toBeChecked();
+  await expect(page.getByRole('radiogroup', { name: 'Couleur du modèle' }).getByRole('radio', { name: 'Émeraude' })).toBeChecked();
+});
+
 // Dimensions et tactile d'un iPhone, rendu par Chromium.
 const { defaultBrowserType: _webkit, ...iPhone } = devices['iPhone 13'];
 

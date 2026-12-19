@@ -5,7 +5,7 @@ import { exportData, getSettings, importData, markBackupDone, saveSettings, Stor
 import { formatDate } from '@/lib/dates';
 import { CURRENCIES } from '@/lib/money';
 import { previewSample } from '@/lib/pdfExport';
-import { TEMPLATES } from '@/lib/templates';
+import { TemplatePicker } from '@/components/TemplatePicker';
 import type { SettingsRow } from '@/lib/types';
 import { DecimalInput, Flash, Notice, useFlash } from '@/components/ui';
 
@@ -248,12 +248,10 @@ export default function SettingsPage() {
                   onChange={(n) => set('default_quote_days', Math.round(n))} />
               </span>
             </label>
-            <label className="block text-sm text-sepia">Modèle de PDF
-              <select className="select mt-1" value={s.default_template}
-                onChange={(e) => set('default_template', e.target.value)}>
-                {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-              </select>
-            </label>
+          </div>
+          <div>
+            <p className="mb-2 text-sm text-sepia">Modèle de PDF</p>
+            <TemplatePicker value={s.default_template} onChange={(id) => set('default_template', id)} />
           </div>
           <p className="text-xs text-faded">Délai 0 = paiement « à réception ». TVA 0 = pas de TVA (cas courant pour une LLC américaine).</p>
           <label className="block text-sm text-sepia">Pied de page

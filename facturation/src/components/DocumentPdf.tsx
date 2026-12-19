@@ -1,114 +1,172 @@
 /* eslint-disable jsx-a11y/alt-text -- Image de react-pdf : pas d'attribut alt */
-import { Document, Font, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
+// Les 5 mises en page des PDF. Inspirées des factures des grandes
+// entreprises tech (2025-2026) : fond blanc, Inter, montant dû mis en
+// avant, filets fins, encadrés arrondis, une seule couleur d'accent.
+// Tout le texte vient de lib/pdfModel.ts : ici, on ne fait que l'agencer.
+import {
+  Defs, Document, Image, LinearGradient, Page, RadialGradient, Rect, Stop, Svg, Text, View,
+} from '@react-pdf/renderer';
 import type { Style } from '@react-pdf/types';
-import { buildPdfModel, type PdfExtras, type PdfModel, type PdfParty } from '@/lib/pdfModel';
+import { MONO, SANS, SERIF, registerPdfFonts } from '@/lib/pdfFonts';
+import { buildPdfModel, type PdfExtras, type PdfModel, type PdfParty, type PdfRow } from '@/lib/pdfModel';
 import { getTemplate, type InvoiceTemplate } from '@/lib/templates';
 import type { DocumentLineRow, DocumentRow, SettingsRow } from '@/lib/types';
 
+registerPdfFonts();
+
 /* ================================================================== */
-/* Briques communes                                                    */
+/* Couleurs neutres et briques communes                               */
 /* ================================================================== */
 
-// Pas de césure automatique (« Ré-gion », « ex-port ») : seuls les mots
-// très longs (adresse e-mail, référence sans espace) peuvent être coupés
-// pour ne jamais déborder de leur colonne.
-Font.registerHyphenationCallback((word) => {
-  if (word.length <= 22) return [word];
-  const parts: string[] = [];
-  for (let i = 0; i < word.length; i += 12) parts.push(word.slice(i, i + 12));
-  return parts;
-});
+/** Gris neutres (contraste ≥ 4,5:1 sur blanc pour tout ce qui est du texte). */
+export const NEUTRAL = {
+  ink: '#0B0B0F',
+  ink2: '#3F3F46',
+  muted: '#62626C',
+  line: '#E4E4E7',
+  lineSoft: '#EDEDF0',
+  soft: '#F4F4F5',
+  softer: '#FAFAFA',
+  white: '#FFFFFF',
+};
+const N = NEUTRAL;
+
+const A4_WIDTH = 595.28;
+
+/** Mélange deux couleurs hexadécimales : t = 0 → a, t = 1 → b. */
+export function mix(a: string, b: string, t: number): string {
+  const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `#${x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Texte secondaire posé sur l'accent (bandeau du modèle Impact). */
+export function bandSecondary(accent: string): string {
+  return mix(N.white, accent, 0.08);
+}
 
 interface LayoutProps {
   m: PdfModel;
   t: InvoiceTemplate;
 }
 
-const RULE = '#D9D5CC';
+const eyebrow: Style = {
+  fontFamily: SANS, fontWeight: 500, fontSize: 6.8, letterSpacing: 0.7, textTransform: 'uppercase', color: N.muted,
+};
+
+function Party({ p, label, labelStyle, nameStyle, lineStyle, showLabel = true }: {
+  p: PdfParty; label?: string; labelStyle: Style; nameStyle: Style; lineStyle: Style; showLabel?: boolean;
+}) {
+  return (
+    <View>
+      {showLabel ? <Text style={[labelStyle, { marginBottom: 6 }]}>{label ?? p.title}</Text> : null}
+      {p.name ? <Text style={nameStyle}>{p.name}</Text> : null}
+      {p.lines.map((l, i) => <Text key={i} style={lineStyle}>{l}</Text>)}
+    </View>
+  );
+}
+
+function Logo({ src, height = 34, maxWidth = 170 }: { src: string; height?: number; maxWidth?: number }) {
+  if (!src) return null;
+  return <Image src={src} style={{ height, maxWidth, objectFit: 'contain' }} />;
+}
+
+/** Pastille d'état : « Payée » (vert) ou « Annulée » (gris). */
+function Badge({ m }: { m: PdfModel }) {
+  if (!m.badge) return null;
+  const paid = m.badge === m.L.badgePaid;
+  return (
+    <View style={{ backgroundColor: paid ? '#DCFCE7' : N.soft, borderRadius: 10, paddingVertical: 3, paddingHorizontal: 8, alignSelf: 'flex-start' }}>
+      <Text style={{ fontFamily: SANS, fontWeight: 600, fontSize: 7, letterSpacing: 0.5, textTransform: 'uppercase', color: paid ? '#166534' : N.ink2 }}>
+        {m.badge}
+      </Text>
+    </View>
+  );
+}
+
+/* ---------------------------- Tableau ----------------------------- */
 
 /** Largeurs (pt) des colonnes chiffrées : assez pour « 2 999 999,97 € ». */
-const COL = { qty: 58, unitPrice: 78, vat: 42, discount: 42, total: 86 };
+const COL = { qty: 48, unitPrice: 78, vat: 38, discount: 42, total: 84 };
 
-interface TableTheme {
-  font: string;
-  labelFont: string;
-  bold: string;
-  size: number;
-  ink: string;
-  muted: string;
+interface TableStyle {
   head: Style;
   headText: Style;
   row: Style;
+  /** Fond une ligne sur deux. */
+  zebra?: string;
+  label: Style;
+  detail: Style;
+  num: Style;
+  /** Numéro de ligne « 01 » en tête (modèle Tech). */
+  index?: Style;
 }
 
-/**
- * Tableau des prestations, partagé par les mises en page en colonnes.
- * En mode `compact` (colonne étroite), TVA et remise passent sous la
- * description au lieu d'occuper des colonnes.
- */
-function ItemsTable({ m, th, compact = false }: { m: PdfModel; th: TableTheme; compact?: boolean }) {
+function ItemsTable({ m, ts }: { m: PdfModel; ts: TableStyle }) {
   const L = m.L;
-  const num = (w: number, align: 'center' | 'right' = 'right'): Style => ({ width: w, paddingLeft: 6, textAlign: align });
-  const showVat = m.columns.vat && !compact;
-  const showDiscount = m.columns.discount && !compact;
+  const num = (w: number): Style => ({ width: w, paddingLeft: 6, textAlign: 'right' });
   const cols: Array<{ key: keyof typeof COL; label: string; style: Style }> = [
-    { key: 'qty', label: L.qty, style: num(COL.qty, 'center') },
+    { key: 'qty', label: L.qty, style: num(COL.qty) },
     { key: 'unitPrice', label: L.unitPrice, style: num(COL.unitPrice) },
-    ...(showVat ? [{ key: 'vat' as const, label: L.vat, style: num(COL.vat, 'center') }] : []),
-    ...(showDiscount ? [{ key: 'discount' as const, label: L.discount, style: num(COL.discount, 'center') }] : []),
+    ...(m.columns.vat ? [{ key: 'vat' as const, label: L.vat, style: num(COL.vat) }] : []),
+    ...(m.columns.discount ? [{ key: 'discount' as const, label: L.discount, style: num(COL.discount) }] : []),
     { key: 'total', label: L.amount, style: num(COL.total) },
   ];
-  const extra = (r: PdfModel['rows'][number]) => compact ? [
-    m.columns.vat ? `${L.vat} ${r.vat}` : '',
-    r.discount ? `${L.discount} ${r.discount}` : '',
-  ].filter(Boolean).join('  ·  ') : '';
-  const desc: Style = { flexGrow: 1, flexBasis: 0, paddingRight: 4 };
+  const desc: Style = { flexGrow: 1, flexBasis: 0, paddingRight: 6 };
+  const indexCol: Style = { width: 22 };
 
   return (
-    <View style={{ fontFamily: th.font, fontSize: th.size, color: th.ink }}>
-      <View style={[{ flexDirection: 'row' }, th.head]} fixed>
-        <Text style={[desc, th.headText]}>{L.description}</Text>
-        {cols.map((c) => <Text key={c.key} style={[c.style, th.headText]}>{c.label}</Text>)}
+    <View>
+      <View style={[{ flexDirection: 'row' }, ts.head]} fixed>
+        {ts.index ? <Text style={[indexCol, ts.headText]}>#</Text> : null}
+        <Text style={[desc, ts.headText]}>{L.description}</Text>
+        {cols.map((c) => <Text key={c.key} style={[c.style, ts.headText]}>{c.label}</Text>)}
       </View>
-      {m.rows.map((r) => (
-        <View key={r.key} style={[{ flexDirection: 'row' }, th.row]} wrap={false}>
+      {m.rows.map((r: PdfRow, i) => (
+        <View key={r.key} wrap={false} style={[
+          { flexDirection: 'row' }, ts.row,
+          ts.zebra && i % 2 === 1 ? { backgroundColor: ts.zebra, borderRadius: 4 } : {},
+        ]}>
+          {ts.index ? <Text style={[indexCol, ts.index]}>{String(i + 1).padStart(2, '0')}</Text> : null}
           <View style={desc}>
-            <Text style={{ fontFamily: th.labelFont }}>{r.label}</Text>
-            {r.details ? <Text style={{ color: th.muted, fontSize: th.size - 1, marginTop: 2 }}>{r.details}</Text> : null}
-            {extra(r) ? <Text style={{ color: th.muted, fontSize: th.size - 1, marginTop: 2 }}>{extra(r)}</Text> : null}
+            <Text style={ts.label}>{r.label}</Text>
+            {r.details ? <Text style={[ts.detail, { marginTop: 2 }]}>{r.details}</Text> : null}
           </View>
-          {cols.map((c) => <Text key={c.key} style={c.style}>{r[c.key]}</Text>)}
+          {cols.map((c) => <Text key={c.key} style={[c.style, ts.num]}>{r[c.key]}</Text>)}
         </View>
       ))}
     </View>
   );
 }
 
-interface TotalsTheme {
+/* ---------------------------- Totaux ------------------------------ */
+
+interface TotalsStyle {
   width: number;
-  muted: string;
-  ink: string;
-  bold: string;
-  size: number;
+  box?: Style;
+  label: Style;
+  value: Style;
+  strong: Style;
   grandRow: Style;
-  grandText: Style;
-  strongText?: Style;
+  grandLabel: Style;
+  grandValue: Style;
 }
 
-function TotalsBlock({ m, th }: { m: PdfModel; th: TotalsTheme }) {
+function TotalsBlock({ m, ts }: { m: PdfModel; ts: TotalsStyle }) {
   return (
-    <View style={{ width: th.width, alignSelf: 'flex-end', marginTop: 16 }} wrap={false}>
+    <View style={[{ width: ts.width, alignSelf: 'flex-end', marginTop: 14 }, ts.box ?? {}]} wrap={false}>
       {m.totals.map((row, i) => {
         const grand = row.kind === 'grand';
         const strong = row.kind === 'strong';
         return (
           <View key={i} style={[
-            { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4, fontSize: th.size, color: th.muted },
-            strong ? { color: th.ink, fontFamily: th.bold } : {},
-            grand ? th.grandRow : {},
+            { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingVertical: 3 },
+            grand ? ts.grandRow : {},
+            // Total seul dans un encadré : pas de filet au-dessus.
+            grand && i === 0 && ts.box ? { borderTopWidth: 0, marginTop: 0, paddingTop: 3 } : {},
           ]}>
-            <Text style={[{ flexShrink: 1, paddingRight: 10 }, grand ? th.grandText : strong ? th.strongText ?? {} : {}]}>{row.label}</Text>
-            <Text style={[{ textAlign: 'right' }, grand ? th.grandText : strong ? th.strongText ?? {} : {}]}>{row.value}</Text>
+            <Text style={[{ flexShrink: 1, paddingRight: 12 }, ts.label, strong ? ts.strong : {}, grand ? ts.grandLabel : {}]}>{row.label}</Text>
+            <Text style={[{ textAlign: 'right' }, ts.value, strong ? ts.strong : {}, grand ? ts.grandValue : {}]}>{row.value}</Text>
           </View>
         );
       })}
@@ -116,408 +174,445 @@ function TotalsBlock({ m, th }: { m: PdfModel; th: TotalsTheme }) {
   );
 }
 
-function Party({ p, nameStyle, lineStyle, titleStyle, align = 'left', showTitle = true }: {
-  p: PdfParty; nameStyle: Style; lineStyle: Style; titleStyle?: Style;
-  align?: 'left' | 'right' | 'center'; showTitle?: boolean;
-}) {
-  return (
-    <View style={{ textAlign: align }}>
-      {showTitle && titleStyle ? <Text style={titleStyle}>{p.title}</Text> : null}
-      {p.name ? <Text style={nameStyle}>{p.name}</Text> : null}
-      {p.lines.map((l, i) => <Text key={i} style={lineStyle}>{l}</Text>)}
-    </View>
-  );
-}
+/* ------------------------ Notes et mentions ----------------------- */
 
-function Logo({ src, height = 46, align = 'flex-start' }: { src: string; height?: number; align?: Style['alignItems'] }) {
-  if (!src) return null;
-  return (
-    <View style={{ alignItems: align, marginBottom: 10 }}>
-      <Image src={src} style={{ height, maxWidth: 170, objectFit: 'contain' }} />
-    </View>
-  );
-}
-
-/** Notes, conditions, paiement, mentions : blocs qui suivent les totaux. */
-function Mentions({ m, titleStyle, textStyle, columns = true, align = 'left' }: {
-  m: PdfModel; titleStyle: Style; textStyle: Style; columns?: boolean; align?: 'left' | 'center';
+function Mentions({ m, label, text, payBox, topRule = true }: {
+  m: PdfModel; label: Style; text: Style; payBox?: Style; topRule?: boolean;
 }) {
   const L = m.L;
-  const pay = m.payment.length ? (
-    <View style={columns ? { width: '48%' } : { marginBottom: 8 }} wrap={false}>
-      <Text style={titleStyle}>{L.paymentInfo}</Text>
-      {m.payment.map((l, i) => <Text key={i} style={textStyle}>{l}</Text>)}
+  const block = (title: string, lines: string[], style?: Style) => (
+    <View style={[{ width: '48%' }, style ?? {}]} wrap={false}>
+      <Text style={[label, { marginBottom: 5 }]}>{title}</Text>
+      {lines.map((l, i) => <Text key={i} style={[text, { marginBottom: 2 }]}>{l}</Text>)}
     </View>
-  ) : null;
-  const terms = m.conditions.length ? (
-    <View style={columns ? { width: '48%' } : { marginBottom: 8 }} wrap={false}>
-      <Text style={titleStyle}>{L.terms}</Text>
-      {m.conditions.map((l, i) => <Text key={i} style={textStyle}>{l}</Text>)}
-    </View>
-  ) : null;
-
+  );
+  const hasColumns = m.payment.length > 0 || m.conditions.length > 0;
   return (
-    <View style={{ marginTop: 22, textAlign: align }}>
+    <View style={[{ marginTop: 26 }, topRule ? { borderTopWidth: 0.75, borderColor: N.line, paddingTop: 16 } : {}]}>
       {m.notes ? (
-        <View style={{ marginBottom: 12 }} wrap={false}>
-          <Text style={titleStyle}>{L.notes}</Text>
-          <Text style={textStyle}>{m.notes}</Text>
+        <View style={{ marginBottom: 14 }} wrap={false}>
+          <Text style={[label, { marginBottom: 5 }]}>{L.notes}</Text>
+          <Text style={text}>{m.notes}</Text>
         </View>
       ) : null}
-      {columns ? (
+      {hasColumns ? (
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          {pay ?? <View />}
-          {terms}
+          {m.payment.length ? block(L.paymentInfo, m.payment, payBox) : <View />}
+          {m.conditions.length ? block(L.terms, m.conditions) : null}
         </View>
-      ) : (<>{pay}{terms}</>)}
-      {m.footer ? <Text style={[textStyle, { marginTop: 12, textAlign: 'center' }]}>{m.footer}</Text> : null}
-      {m.legal ? <Text style={[textStyle, { marginTop: 6, fontSize: 7.5, textAlign: 'center' }]}>{m.legal}</Text> : null}
+      ) : null}
+      {m.footer ? <Text style={[text, { marginTop: 18, color: N.ink }]}>{m.footer}</Text> : null}
+      {m.legal ? <Text style={[text, { marginTop: 6, fontSize: 7, color: N.muted }]}>{m.legal}</Text> : null}
     </View>
   );
 }
 
-function PageNumber({ m, style }: { m: PdfModel; style: Style }) {
+/** Rappel en bas de chaque page (nº, montant, échéance) + numéro de page. */
+function Footer({ m, x, style }: { m: PdfModel; x: number; style: Style }) {
+  const summary = [`${m.title} ${m.numero}`, [m.hero.value, m.hero.note].filter(Boolean).join(' ')].join('  ·  ');
   return (
-    <Text fixed style={[{ position: 'absolute', bottom: 22, fontSize: 8, textAlign: 'right' }, style]}
-      render={({ pageNumber, totalPages }) => (totalPages > 1 ? m.L.page(pageNumber, totalPages) : '')} />
+    <>
+      <Text fixed style={[{ position: 'absolute', bottom: 26, left: x, width: 380, fontSize: 7 }, style]}>{summary}</Text>
+      <Text fixed style={[{ position: 'absolute', bottom: 26, left: x, right: x, fontSize: 7, textAlign: 'right' }, style]}
+        render={({ pageNumber, totalPages }) => (totalPages > 1 ? m.L.page(pageNumber, totalPages) : '')} />
+    </>
   );
 }
 
 /** Objet + référence (devis d'origine / facture concernée). */
-function SubjectLine({ m, style, labelStyle }: { m: PdfModel; style: Style; labelStyle: Style }) {
+function Subject({ m, label, text, style }: { m: PdfModel; label: Style; text: Style; style?: Style }) {
   if (!m.subject && !m.reference) return null;
   return (
-    <View style={{ marginTop: 18 }}>
-      {m.subject ? <Text style={[style, labelStyle]}>{`${m.L.subject}${m.L.colon}${m.subject}`}</Text> : null}
-      {m.reference ? <Text style={[style, { marginTop: 2 }]}>{m.reference}</Text> : null}
+    <View style={style}>
+      {m.subject ? (
+        <>
+          <Text style={[label, { marginBottom: 4 }]}>{m.L.subject}</Text>
+          <Text style={text}>{m.subject}</Text>
+        </>
+      ) : null}
+      {m.reference ? <Text style={[text, { marginTop: m.subject ? 3 : 0, color: N.ink2 }]}>{m.reference}</Text> : null}
     </View>
   );
 }
 
+// Pas d'interligne sur la page : il y fait disparaître les numéros de page,
+// et hérité par le texte il fausse la hauteur des paragraphes (défauts du
+// moteur PDF, couverts par les tests). L'interligne naturel d'Inter suffit.
+const basePage = (pad: { top: number; x: number }): Style => ({
+  paddingTop: pad.top, paddingBottom: 64, paddingHorizontal: pad.x,
+  fontFamily: SANS, fontSize: 8.8, color: N.ink, backgroundColor: N.white,
+});
+
+
+const partyName: Style = { fontWeight: 600, fontSize: 9.5, marginBottom: 2 };
+const partyLine: Style = { color: N.ink2, marginBottom: 1.6 };
+const rowLabel: Style = { fontWeight: 500, color: N.ink };
+const rowDetail: Style = { fontSize: 8, color: N.muted };
+
 /* ================================================================== */
-/* MODERNE : grand titre à droite, tableau à bandeau                   */
+/* ESSENTIEL : sobre, le montant dû en une phrase                      */
 /* ================================================================== */
 
-function LayoutModerne({ m, t }: LayoutProps) {
-  const k = t.colors;
-  const s = StyleSheet.create({
-    page: { paddingTop: 48, paddingBottom: 60, paddingHorizontal: 56, fontSize: 9.5, fontFamily: 'Helvetica', backgroundColor: k.page, color: k.ink },
-    head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-    title: { textAlign: 'right', fontSize: 30, fontFamily: 'Helvetica-Bold', letterSpacing: 1, textTransform: 'uppercase' },
-    number: { textAlign: 'right', fontSize: 12, marginTop: 2, color: k.muted },
-    parties: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 26 },
-    col: { width: '47%' },
-    name: { fontSize: 12, fontFamily: 'Helvetica-Bold', marginBottom: 6 },
-    clientName: { fontSize: 10.5, fontFamily: 'Helvetica-Bold', marginBottom: 3, marginTop: 8 },
-    line: { marginBottom: 2, color: k.muted },
-    smallTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.2, color: k.muted, fontFamily: 'Helvetica-Bold' },
-    subject: { color: k.ink },
-    subjectLabel: { fontFamily: 'Helvetica-Bold' },
-    mTitle: { fontFamily: 'Helvetica-Bold', marginBottom: 4 },
-    mText: { marginBottom: 2, color: k.muted },
-  });
-
+function LayoutEssentiel({ m, t }: LayoutProps) {
+  const a = t.color.accent;
+  const X = 52;
   return (
-    <Page size="A4" style={s.page}>
-      <View style={s.head}>
-        <View style={{ width: '45%' }}><Logo src={m.logo} /></View>
-        <View>
-          <Text style={s.title}>{m.title}</Text>
-          <Text style={s.number}>{m.number}</Text>
+    <Page size="A4" style={basePage({ top: 50, x: X })}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={{ fontSize: 26, fontWeight: 600, letterSpacing: -0.8, lineHeight: 1.15 }}>{m.title}</Text>
+          {m.badge ? <View style={{ marginLeft: 10 }}><Badge m={m} /></View> : null}
+        </View>
+        <View style={{ alignItems: 'flex-end', maxWidth: 220 }}>
+          {m.logo ? <Logo src={m.logo} /> : <Text style={{ fontSize: 12, fontWeight: 600, textAlign: 'right' }}>{m.sender.name}</Text>}
         </View>
       </View>
-      <View style={s.parties}>
-        <View style={s.col}>
-          <Party p={m.sender} nameStyle={s.name} lineStyle={s.line} showTitle={false} />
+
+      <View style={{ marginTop: 16 }}>
+        {m.meta.map((r) => (
+          <View key={r.label} style={{ flexDirection: 'row', marginBottom: 2.5 }}>
+            <Text style={{ width: 110, color: N.muted }}>{r.label}</Text>
+            <Text style={{ fontWeight: 500 }}>{r.value}</Text>
+          </View>
+        ))}
+      </View>
+
+      <View style={{ flexDirection: 'row', marginTop: 28 }}>
+        <View style={{ width: '50%', paddingRight: 18 }}>
+          <Party p={m.sender} label={m.L.from} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
         </View>
-        <View style={[s.col, { textAlign: 'right' }]}>
-          {m.dates.map((d) => (
-            <Text key={d.label} style={s.line}>{`${d.label}${m.L.colon}${d.value}`}</Text>
-          ))}
-          <Party p={m.client} nameStyle={s.clientName} lineStyle={s.line} titleStyle={{ ...s.smallTitle, marginTop: 10 }} align="right" />
+        <View style={{ width: '50%' }}>
+          <Party p={m.client} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
         </View>
       </View>
-      <SubjectLine m={m} style={s.subject} labelStyle={s.subjectLabel} />
+
+      <View style={{ marginTop: 32 }} wrap={false}>
+        <Text style={{ fontSize: 18, fontWeight: 600, letterSpacing: -0.4, lineHeight: 1.25 }}>
+          <Text style={{ color: a }}>{m.hero.value}</Text>
+          {m.hero.note ? <Text>{` ${m.hero.note}`}</Text> : null}
+        </Text>
+      </View>
+      <Subject m={m} label={eyebrow} text={{ color: N.ink }} style={{ marginTop: 14 }} />
+
       <View style={{ marginTop: 24 }}>
-        <ItemsTable m={m} th={{
-          font: 'Helvetica', labelFont: 'Times-Italic', bold: 'Helvetica-Bold', size: 9.5, ink: k.ink, muted: k.muted,
-          head: { backgroundColor: k.accent, paddingVertical: 7, paddingHorizontal: 8 },
-          headText: { color: k.bandText, fontSize: 8.5 },
-          row: { paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: 0.5, borderColor: RULE },
+        <ItemsTable m={m} ts={{
+          head: { borderBottomWidth: 0.75, borderColor: N.ink, paddingBottom: 6 },
+          headText: eyebrow,
+          row: { paddingVertical: 9, borderBottomWidth: 0.5, borderColor: N.line },
+          label: rowLabel, detail: rowDetail, num: {},
         }} />
       </View>
-      <TotalsBlock m={m} th={{
-        width: 250, muted: k.muted, ink: k.ink, bold: 'Helvetica-Bold', size: 9.5,
-        grandRow: { marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderColor: k.accent },
-        grandText: { fontFamily: 'Helvetica-Bold', fontSize: 12, color: k.ink },
+      <TotalsBlock m={m} ts={{
+        width: 250,
+        label: { color: N.ink2 }, value: { color: N.ink }, strong: { color: N.ink, fontWeight: 600 },
+        grandRow: { borderTopWidth: 0.75, borderColor: N.ink, marginTop: 5, paddingTop: 8 },
+        grandLabel: { fontWeight: 600, fontSize: 10.5, color: N.ink },
+        grandValue: { fontWeight: 600, fontSize: 10.5, color: N.ink },
       }} />
-      <View style={{ borderBottomWidth: 1, borderColor: k.accent, marginTop: 26 }} />
-      <Mentions m={m} titleStyle={s.mTitle} textStyle={s.mText} />
-      <PageNumber m={m} style={{ right: 56, left: 56, color: k.muted }} />
+      <Mentions m={m} label={eyebrow} text={{ color: N.ink2 }} />
+      <Footer m={m} x={X} style={{ color: N.muted }} />
     </Page>
   );
 }
 
 /* ================================================================== */
-/* MINIMAL : centré, filets fins, sans bandeau                         */
+/* CARTE : résumé en encadré arrondi, façon appli bancaire             */
 /* ================================================================== */
 
-function LayoutMinimal({ m, t }: LayoutProps) {
-  const k = t.colors;
-  const s = StyleSheet.create({
-    page: { paddingTop: 56, paddingBottom: 60, paddingHorizontal: 64, fontSize: 9.5, fontFamily: 'Helvetica', backgroundColor: k.page, color: k.ink },
-    title: { textAlign: 'center', fontSize: 13, letterSpacing: 5, textTransform: 'uppercase' },
-    number: { textAlign: 'center', marginTop: 4, color: k.muted },
-    titleRule: { borderBottomWidth: 1, borderColor: k.accent, width: 60, alignSelf: 'center', marginTop: 14, marginBottom: 26 },
-    parties: { flexDirection: 'row', justifyContent: 'space-between' },
-    col: { width: '46%' },
-    partyTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.5, color: k.muted, marginBottom: 5 },
-    strong: { fontFamily: 'Helvetica-Bold', marginBottom: 3 },
-    line: { marginBottom: 2, color: k.muted },
-    dates: { marginTop: 18, textAlign: 'center', color: k.muted },
-    listTop: { marginTop: 22, borderTopWidth: 1, borderColor: k.accent },
-    row: { flexDirection: 'row', alignItems: 'flex-start', borderBottomWidth: 0.5, borderColor: RULE, paddingVertical: 9 },
-    rowDesc: { flexGrow: 1, flexBasis: 0, paddingRight: 14 },
-    detail: { color: k.muted, fontSize: 8.5, marginTop: 2 },
-    amount: { fontFamily: 'Helvetica-Bold', textAlign: 'right' },
-    mTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.2, color: k.ink, marginBottom: 3 },
-    mText: { marginBottom: 2, color: k.muted, fontSize: 8.5 },
-  });
-
+function LayoutCarte({ m, t }: LayoutProps) {
+  const { accent: a, tint } = t.color;
+  const X = 48;
+  const cell: Style = { flexGrow: 1, flexBasis: 0, paddingLeft: 14, marginLeft: 14, borderLeftWidth: 0.75, borderColor: N.line };
   return (
-    <Page size="A4" style={s.page}>
-      <Logo src={m.logo} align="center" height={40} />
-      <Text style={s.title}>{m.title}</Text>
-      <Text style={s.number}>{m.number}</Text>
-      <View style={s.titleRule} />
-      <View style={s.parties}>
-        <View style={s.col}>
-          <Party p={m.sender} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} />
+    <Page size="A4" style={basePage({ top: 44, x: X })}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ maxWidth: 250 }}>
+          {m.logo ? <Logo src={m.logo} height={32} /> : <Text style={{ fontSize: 13, fontWeight: 600, letterSpacing: -0.2 }}>{m.sender.name}</Text>}
         </View>
-        <View style={s.col}>
-          <Party p={m.client} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} align="right" />
-        </View>
-      </View>
-      <Text style={s.dates}>{m.dates.map((d) => `${d.label}${m.L.colon}${d.value}`).join('   —   ')}</Text>
-      <SubjectLine m={m} style={{ textAlign: 'center', color: k.ink }} labelStyle={{ fontFamily: 'Helvetica-Bold' }} />
-      <View style={s.listTop}>
-        {m.rows.map((r) => {
-          const detail = [`${r.qty} × ${r.unitPrice}`, m.columns.vat ? `${m.L.vat} ${r.vat}` : '', r.discount].filter(Boolean).join('  ·  ');
-          return (
-            <View key={r.key} style={s.row} wrap={false}>
-              <View style={s.rowDesc}>
-                <Text>{r.label}</Text>
-                {r.details ? <Text style={s.detail}>{r.details}</Text> : null}
-                <Text style={s.detail}>{detail}</Text>
-              </View>
-              <Text style={s.amount}>{r.total}</Text>
+        <View style={{ alignItems: 'flex-end' }}>
+          <View style={{ flexDirection: 'row' }}>
+            {m.badge ? <View style={{ marginRight: 6 }}><Badge m={m} /></View> : null}
+            <View style={{ backgroundColor: tint, borderRadius: 10, paddingVertical: 3, paddingHorizontal: 9 }}>
+              <Text style={{ fontWeight: 600, fontSize: 7.5, letterSpacing: 0.6, textTransform: 'uppercase', color: a }}>{m.title}</Text>
             </View>
-          );
-        })}
-      </View>
-      <TotalsBlock m={m} th={{
-        width: 230, muted: k.muted, ink: k.ink, bold: 'Helvetica-Bold', size: 9.5,
-        grandRow: { borderTopWidth: 1, borderColor: k.accent, paddingTop: 7, marginTop: 3 },
-        grandText: { fontFamily: 'Helvetica-Bold', fontSize: 12, color: k.ink },
-      }} />
-      <Mentions m={m} titleStyle={s.mTitle} textStyle={s.mText} columns={false} align="center" />
-      <PageNumber m={m} style={{ right: 64, left: 64, color: k.muted, textAlign: 'center' }} />
-    </Page>
-  );
-}
-
-/* ================================================================== */
-/* EN-TÊTE : bandeau de couleur pleine largeur en haut                 */
-/* ================================================================== */
-
-function LayoutBandeau({ m, t }: LayoutProps) {
-  const k = t.colors;
-  const PAD = 52;
-  const s = StyleSheet.create({
-    // Marges réelles sur toutes les pages ; le bandeau « déborde » grâce
-    // à des marges négatives pour toucher les bords de la page 1.
-    page: { paddingTop: 40, paddingBottom: 60, paddingHorizontal: PAD, fontSize: 9.5, fontFamily: 'Helvetica', backgroundColor: k.page, color: k.ink },
-    band: { marginTop: -40, marginHorizontal: -PAD, backgroundColor: k.accent, color: k.bandText, paddingVertical: 28, paddingHorizontal: PAD, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    bandTitle: { fontSize: 24, fontFamily: 'Helvetica-Bold', letterSpacing: 1, textTransform: 'uppercase' },
-    bandNum: { marginTop: 3, fontSize: 10.5 },
-    bandCompany: { fontSize: 12.5, fontFamily: 'Helvetica-Bold', textAlign: 'right', maxWidth: 260 },
-    logoBox: { backgroundColor: '#FFFFFF', padding: 6, borderRadius: 3 },
-    parties: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 24 },
-    col: { width: '47%' },
-    partyTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.5, color: k.accent, marginBottom: 5, fontFamily: 'Helvetica-Bold' },
-    strong: { fontFamily: 'Helvetica-Bold', marginBottom: 3 },
-    line: { marginBottom: 2, color: k.muted },
-    mTitle: { fontFamily: 'Helvetica-Bold', color: k.accent, marginBottom: 3, fontSize: 8.5, textTransform: 'uppercase', letterSpacing: 1 },
-    mText: { marginBottom: 2, color: k.muted },
-  });
-
-  return (
-    <Page size="A4" style={s.page}>
-      <View style={s.band}>
-        <View>
-          <Text style={s.bandTitle}>{m.title}</Text>
-          <Text style={s.bandNum}>{m.number}</Text>
-        </View>
-        {m.logo ? (
-          <View style={s.logoBox}><Image src={m.logo} style={{ height: 40, maxWidth: 160, objectFit: 'contain' }} /></View>
-        ) : <Text style={s.bandCompany}>{m.sender.name}</Text>}
-      </View>
-      <View style={s.parties}>
-        <View style={s.col}>
-          <Party p={{ ...m.sender, name: m.logo ? m.sender.name : '' }} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} />
-        </View>
-        <View style={s.col}>
-          <Party p={m.client} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} align="right" />
-          <View style={{ marginTop: 6 }}>
-            {m.dates.map((d) => <Text key={d.label} style={[s.line, { textAlign: 'right' }]}>{`${d.label}${m.L.colon}${d.value}`}</Text>)}
           </View>
+          <Text style={{ fontWeight: 600, fontSize: 11.5, marginTop: 6 }}>{m.numero}</Text>
         </View>
       </View>
-      <SubjectLine m={m} style={{ color: k.ink }} labelStyle={{ fontFamily: 'Helvetica-Bold', color: k.accent }} />
+
+      <View style={{ marginTop: 22, backgroundColor: N.soft, borderRadius: 12, padding: 18, flexDirection: 'row' }} wrap={false}>
+        <View style={{ flexGrow: 1.6, flexBasis: 0 }}>
+          <Text style={eyebrow}>{m.hero.label}</Text>
+          <Text style={{ fontSize: 22, fontWeight: 600, letterSpacing: -0.6, marginTop: 5, lineHeight: 1.15 }}>{m.hero.value}</Text>
+          {m.hero.note ? <Text style={{ color: N.ink2, marginTop: 3 }}>{m.hero.note}</Text> : null}
+        </View>
+        {m.dates.map((d) => (
+          <View key={d.label} style={cell}>
+            <Text style={eyebrow}>{d.label}</Text>
+            <Text style={{ fontWeight: 500, fontSize: 10, marginTop: 5 }}>{d.value}</Text>
+          </View>
+        ))}
+      </View>
+
+      <View style={{ flexDirection: 'row', marginTop: 24 }}>
+        <View style={{ width: '50%', paddingRight: 18 }}>
+          <Party p={m.sender} label={m.L.from} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '50%' }}>
+          <Party p={m.client} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+      </View>
+      <Subject m={m} label={eyebrow} text={{ color: N.ink }} style={{ marginTop: 18 }} />
+
       <View style={{ marginTop: 22 }}>
-        <ItemsTable m={m} th={{
-          font: 'Helvetica', labelFont: 'Helvetica', bold: 'Helvetica-Bold', size: 9.5, ink: k.ink, muted: k.muted,
-          head: { borderBottomWidth: 1.5, borderColor: k.accent, paddingBottom: 6 },
-          headText: { fontSize: 8.5, color: k.accent, fontFamily: 'Helvetica-Bold' },
-          row: { paddingVertical: 9, borderBottomWidth: 0.5, borderColor: RULE },
+        <ItemsTable m={m} ts={{
+          head: { backgroundColor: N.soft, borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10 },
+          headText: eyebrow,
+          row: { paddingVertical: 9, paddingHorizontal: 10, borderBottomWidth: 0.5, borderColor: N.lineSoft },
+          label: rowLabel, detail: rowDetail, num: {},
         }} />
       </View>
-      <TotalsBlock m={m} th={{
-        width: 250, muted: k.muted, ink: k.ink, bold: 'Helvetica-Bold', size: 9.5,
-        grandRow: { backgroundColor: k.accent, paddingVertical: 7, paddingHorizontal: 8, marginTop: 4 },
-        grandText: { fontFamily: 'Helvetica-Bold', fontSize: 11.5, color: k.bandText },
+      <TotalsBlock m={m} ts={{
+        width: 260,
+        box: { backgroundColor: N.soft, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 14 },
+        label: { color: N.ink2 }, value: { color: N.ink }, strong: { color: N.ink, fontWeight: 600 },
+        grandRow: { borderTopWidth: 0.75, borderColor: N.line, marginTop: 5, paddingTop: 8 },
+        grandLabel: { fontWeight: 600, fontSize: 10, color: N.ink },
+        grandValue: { fontWeight: 600, fontSize: 13, color: a },
       }} />
-      <Mentions m={m} titleStyle={s.mTitle} textStyle={s.mText} />
-      <PageNumber m={m} style={{ right: PAD, left: PAD, color: k.muted }} />
+      <Mentions m={m} topRule={false}
+        label={{ ...eyebrow, color: N.muted }} text={{ color: N.ink2 }}
+        payBox={{ backgroundColor: tint, borderRadius: 10, padding: 12 }} />
+      <Footer m={m} x={X} style={{ color: N.muted }} />
     </Page>
   );
 }
 
 /* ================================================================== */
-/* BANDE LATÉRALE : colonne de couleur à gauche                        */
+/* IMPACT : bandeau en dégradé, montant en très gros                   */
 /* ================================================================== */
 
-function LayoutLaterale({ m, t }: LayoutProps) {
-  const k = t.colors;
-  const SIDE = 168;
-  const s = StyleSheet.create({
-    page: { paddingTop: 44, paddingBottom: 60, paddingLeft: SIDE + 26, paddingRight: 30, fontSize: 9, fontFamily: 'Helvetica', backgroundColor: k.page, color: k.ink },
-    band: { position: 'absolute', top: 0, bottom: 0, left: 0, width: SIDE, backgroundColor: k.accent },
-    side: { position: 'absolute', top: 44, left: 22, width: SIDE - 44, color: k.bandText },
-    sideTitle: { fontSize: 17, fontFamily: 'Helvetica-Bold', letterSpacing: 1, textTransform: 'uppercase' },
-    sideNum: { marginTop: 3, fontSize: 9.5 },
-    sideLabel: { fontSize: 7.5, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 5, marginTop: 24, fontFamily: 'Helvetica-Bold' },
-    sideName: { fontFamily: 'Helvetica-Bold', marginBottom: 3, fontSize: 10 },
-    sideLine: { marginBottom: 2, fontSize: 8.5 },
-    partyTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.5, color: k.accent, marginBottom: 5, fontFamily: 'Helvetica-Bold' },
-    strong: { fontFamily: 'Helvetica-Bold', marginBottom: 3, fontSize: 10 },
-    line: { marginBottom: 2, color: k.muted },
-    mTitle: { fontFamily: 'Helvetica-Bold', color: k.accent, marginBottom: 3, fontSize: 8, textTransform: 'uppercase', letterSpacing: 1 },
-    mText: { marginBottom: 2, color: k.muted },
-  });
-
+function LayoutImpact({ m, t }: LayoutProps) {
+  const { accent: a, accent2: a2 } = t.color;
+  const X = 48;
+  const TOP = 40;
+  const BAND = 236;
+  /** Texte secondaire sur le bandeau : blanc à peine teinté (contraste ≥ 4,5:1, testé). */
+  const onBand = bandSecondary(a);
+  const label: Style = { ...eyebrow, color: a, fontWeight: 600 };
   return (
-    <Page size="A4" style={s.page}>
-      <View style={s.band} fixed />
-      <View style={s.side}>
-        {m.logo ? (
-          <View style={{ backgroundColor: '#FFFFFF', padding: 6, borderRadius: 3, marginBottom: 14, alignSelf: 'flex-start' }}>
-            <Image src={m.logo} style={{ height: 34, maxWidth: SIDE - 56, objectFit: 'contain' }} />
+    <Page size="A4" style={basePage({ top: TOP, x: X })}>
+      <View style={{ marginTop: -TOP, marginHorizontal: -X, height: BAND, paddingTop: 36, paddingBottom: 30, paddingHorizontal: X, justifyContent: 'space-between' }}>
+        <Svg width={A4_WIDTH} height={BAND} style={{ position: 'absolute', top: 0, left: 0 }}>
+          <Defs>
+            <LinearGradient id="band" x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0" stopColor={a} />
+              <Stop offset="1" stopColor={a2} />
+            </LinearGradient>
+            {/* Ombre douce en bas à droite : de la profondeur, sans éclaircir sous le texte. */}
+            <RadialGradient id="glow" cx="0.85" cy="1" r="0.6">
+              <Stop offset="0" stopColor="#000000" stopOpacity={0.22} />
+              <Stop offset="1" stopColor="#000000" stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width={A4_WIDTH} height={BAND} fill="url(#band)" />
+          <Rect x="0" y="0" width={A4_WIDTH} height={BAND} fill="url(#glow)" />
+        </Svg>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <View style={{ maxWidth: 260 }}>
+            {m.logo ? (
+              <View style={{ backgroundColor: N.white, borderRadius: 8, padding: 6, alignSelf: 'flex-start' }}>
+                <Logo src={m.logo} height={28} maxWidth={150} />
+              </View>
+            ) : <Text style={{ fontSize: 13, fontWeight: 600, color: N.white, letterSpacing: -0.2 }}>{m.sender.name}</Text>}
           </View>
-        ) : null}
-        <Text style={s.sideTitle}>{m.title}</Text>
-        <Text style={s.sideNum}>{m.number}</Text>
-        <Text style={s.sideLabel}>{m.L.from}</Text>
-        <Party p={m.sender} nameStyle={s.sideName} lineStyle={s.sideLine} showTitle={false} />
-        {m.payment.length ? (
-          <>
-            <Text style={s.sideLabel}>{m.L.paymentInfo}</Text>
-            {m.payment.map((l, i) => <Text key={i} style={s.sideLine}>{l}</Text>)}
-          </>
-        ) : null}
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={{ ...eyebrow, color: onBand }}>{m.title}</Text>
+            <Text style={{ fontSize: 11, fontWeight: 600, color: N.white, marginTop: 3 }}>{m.numero}</Text>
+            {m.badge ? <View style={{ marginTop: 6 }}><Badge m={m} /></View> : null}
+          </View>
+        </View>
+        <View>
+          <Text style={{ ...eyebrow, color: onBand }}>{m.hero.label}</Text>
+          <Text style={{ fontSize: 36, fontWeight: 700, letterSpacing: -1.2, color: N.white, marginTop: 4, lineHeight: 1.1 }}>{m.hero.value}</Text>
+          {m.hero.note ? <Text style={{ fontSize: 10, color: onBand, marginTop: 2 }}>{m.hero.note}</Text> : null}
+        </View>
       </View>
 
-      <Party p={m.client} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} />
-      <View style={{ marginTop: 14 }}>
-        {m.dates.map((d) => <Text key={d.label} style={s.line}>{`${d.label}${m.L.colon}${d.value}`}</Text>)}
+      <View style={{ flexDirection: 'row', marginTop: 26 }}>
+        <View style={{ width: '36%', paddingRight: 14 }}>
+          <Party p={m.sender} label={m.L.from} labelStyle={label} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '36%', paddingRight: 14 }}>
+          <Party p={m.client} labelStyle={label} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '28%' }}>
+          {m.dates.map((d) => (
+            <View key={d.label} style={{ marginBottom: 8 }}>
+              <Text style={[label, { marginBottom: 3 }]}>{d.label}</Text>
+              <Text style={{ fontWeight: 500 }}>{d.value}</Text>
+            </View>
+          ))}
+        </View>
       </View>
-      <SubjectLine m={m} style={{ color: k.ink }} labelStyle={{ fontFamily: 'Helvetica-Bold' }} />
-      <View style={{ marginTop: 20 }}>
-        <ItemsTable m={m} compact th={{
-          font: 'Helvetica', labelFont: 'Helvetica', bold: 'Helvetica-Bold', size: 9, ink: k.ink, muted: k.muted,
-          head: { borderBottomWidth: 1.5, borderColor: k.accent, paddingBottom: 6 },
-          headText: { fontSize: 8, color: k.accent, fontFamily: 'Helvetica-Bold' },
-          row: { paddingVertical: 8, borderBottomWidth: 0.5, borderColor: RULE },
+      <Subject m={m} label={label} text={{ color: N.ink }} style={{ marginTop: 16 }} />
+
+      <View style={{ marginTop: 22 }}>
+        <ItemsTable m={m} ts={{
+          head: { borderBottomWidth: 1.5, borderColor: a, paddingBottom: 6, paddingHorizontal: 8 },
+          headText: label,
+          row: { paddingVertical: 9, paddingHorizontal: 8 },
+          zebra: N.softer,
+          label: rowLabel, detail: rowDetail, num: {},
         }} />
       </View>
-      <TotalsBlock m={m} th={{
-        width: 230, muted: k.muted, ink: k.ink, bold: 'Helvetica-Bold', size: 9,
-        grandRow: { borderTopWidth: 1, borderColor: k.accent, paddingTop: 7, marginTop: 3 },
-        grandText: { fontFamily: 'Helvetica-Bold', fontSize: 11.5, color: k.ink },
+      <View style={{ borderTopWidth: 0.75, borderColor: N.line }} />
+      <TotalsBlock m={m} ts={{
+        width: 260,
+        label: { color: N.ink2 }, value: { color: N.ink }, strong: { color: N.ink, fontWeight: 600 },
+        grandRow: { backgroundColor: a, borderRadius: 8, marginTop: 6, paddingVertical: 9, paddingHorizontal: 12 },
+        grandLabel: { fontWeight: 600, fontSize: 10, color: N.white },
+        grandValue: { fontWeight: 700, fontSize: 12, color: N.white },
       }} />
-      <Mentions m={{ ...m, payment: [] }} titleStyle={s.mTitle} textStyle={s.mText} columns={false} />
-      <PageNumber m={m} style={{ right: 30, left: SIDE + 26, color: k.muted }} />
+      <Mentions m={m} label={label} text={{ color: N.ink2 }} />
+      <Footer m={m} x={X} style={{ color: N.muted }} />
     </Page>
   );
 }
 
 /* ================================================================== */
-/* ÉLÉGANT : typographie serif, très aéré                              */
+/* TECH : grille fine, chiffres à chasse fixe                          */
 /* ================================================================== */
 
-function LayoutElegant({ m, t }: LayoutProps) {
-  const k = t.colors;
-  const s = StyleSheet.create({
-    page: { paddingTop: 56, paddingBottom: 60, paddingHorizontal: 64, fontSize: 10, fontFamily: 'Times-Roman', backgroundColor: k.page, color: k.ink },
-    wordmark: { textAlign: 'center', fontSize: 20, fontFamily: 'Times-Bold', letterSpacing: 2 },
-    tagline: { textAlign: 'center', marginTop: 4, color: k.muted, fontSize: 9 },
-    ruleTop: { borderBottomWidth: 1, borderColor: k.accent, marginTop: 14 },
-    ruleBottom: { borderBottomWidth: 1, borderColor: k.accent, marginTop: 2, marginBottom: 24 },
-    head: { flexDirection: 'row', justifyContent: 'space-between' },
-    docLabel: { fontSize: 16, fontFamily: 'Times-Bold' },
-    docNum: { marginTop: 2, color: k.muted },
-    right: { textAlign: 'right', color: k.muted, width: '50%' },
-    partyTitle: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 2, color: k.muted, marginBottom: 5, marginTop: 20, fontFamily: 'Times-Bold' },
-    strong: { fontFamily: 'Times-Bold', marginBottom: 3 },
-    line: { marginBottom: 2, color: k.muted },
-    mTitle: { fontFamily: 'Times-Bold', marginBottom: 3, fontSize: 9, color: k.ink },
-    mText: { marginBottom: 2, color: k.muted, fontSize: 9, fontFamily: 'Times-Italic' },
-  });
-  const senderInfo = [...m.sender.lines];
-
+function LayoutTech({ m, t }: LayoutProps) {
+  const a = t.color.accent;
+  const X = 48;
+  const mono: Style = { fontFamily: MONO, fontWeight: 400 };
+  const label: Style = { ...mono, fontSize: 6.5, letterSpacing: 0.6, textTransform: 'uppercase', color: N.muted };
+  const grid = [...m.meta, { label: m.hero.label, value: m.hero.value }];
   return (
-    <Page size="A4" style={s.page}>
-      <Logo src={m.logo} align="center" height={42} />
-      <Text style={s.wordmark}>{m.sender.name}</Text>
-      {senderInfo.length ? <Text style={s.tagline}>{senderInfo.join('  ·  ')}</Text> : null}
-      <View style={s.ruleTop} />
-      <View style={s.ruleBottom} />
-      <View style={s.head}>
-        <View>
-          <Text style={s.docLabel}>{m.title}</Text>
-          <Text style={s.docNum}>{m.number}</Text>
+    <Page size="A4" style={basePage({ top: 44, x: X })}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ maxWidth: 260 }}>
+          {m.logo ? <Logo src={m.logo} height={28} /> : <Text style={{ fontSize: 11, fontWeight: 600 }}>{m.sender.name}</Text>}
         </View>
-        <View style={s.right}>
-          {m.dates.map((d) => <Text key={d.label}>{`${d.label}${m.L.colon}${d.value}`}</Text>)}
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {m.badge ? <View style={{ marginRight: 8 }}><Badge m={m} /></View> : null}
+          <View style={{ width: 6, height: 6, backgroundColor: a, marginRight: 6 }} />
+          <Text style={{ ...mono, fontSize: 7.5, letterSpacing: 0.8, textTransform: 'uppercase', color: N.ink }}>{m.title}</Text>
         </View>
       </View>
-      <Party p={m.client} nameStyle={s.strong} lineStyle={s.line} titleStyle={s.partyTitle} />
-      <SubjectLine m={m} style={{ color: k.ink }} labelStyle={{ fontFamily: 'Times-Bold' }} />
-      <View style={{ marginTop: 24 }}>
-        <ItemsTable m={m} th={{
-          font: 'Times-Roman', labelFont: 'Times-Roman', bold: 'Times-Bold', size: 10, ink: k.ink, muted: k.muted,
-          head: { borderBottomWidth: 1, borderColor: k.accent, paddingBottom: 6 },
-          headText: { fontSize: 8, textTransform: 'uppercase', letterSpacing: 1.2, color: k.muted },
-          row: { paddingVertical: 9, borderBottomWidth: 0.5, borderColor: RULE },
+
+      <Text style={{ fontSize: 44, fontWeight: 600, letterSpacing: -2, lineHeight: 1.05, marginTop: 30 }}>{m.title}</Text>
+      {m.hero.note ? <Text style={{ ...mono, fontSize: 8, color: N.ink2, marginTop: 4 }}>{`→ ${m.hero.note}`}</Text> : null}
+
+      <View style={{ flexDirection: 'row', marginTop: 18, borderTopWidth: 0.75, borderBottomWidth: 0.75, borderColor: N.ink }} wrap={false}>
+        {grid.map((g, i) => (
+          <View key={g.label} style={{ flexGrow: 1, flexBasis: 0, paddingVertical: 9, paddingHorizontal: 10, borderLeftWidth: i ? 0.5 : 0, borderColor: N.line }}>
+            <Text style={label}>{g.label}</Text>
+            <Text style={{ ...mono, fontWeight: 500, fontSize: 9.5, marginTop: 4, color: i === grid.length - 1 ? a : N.ink }}>{g.value}</Text>
+          </View>
+        ))}
+      </View>
+
+      <View style={{ flexDirection: 'row', marginTop: 24 }}>
+        <View style={{ width: '50%', paddingRight: 18 }}>
+          <Party p={m.sender} label={m.L.from} labelStyle={label} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '50%' }}>
+          <Party p={m.client} labelStyle={label} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+      </View>
+      <Subject m={m} label={label} text={{ color: N.ink }} style={{ marginTop: 18 }} />
+
+      <View style={{ marginTop: 22 }}>
+        <ItemsTable m={m} ts={{
+          head: { borderBottomWidth: 0.75, borderColor: N.ink, paddingBottom: 6 },
+          headText: label,
+          row: { paddingVertical: 9, borderBottomWidth: 0.5, borderColor: N.line, borderStyle: 'dashed' },
+          label: rowLabel, detail: rowDetail,
+          num: { ...mono, fontSize: 8.4 },
+          index: { ...mono, fontSize: 8, color: N.muted },
         }} />
       </View>
-      <TotalsBlock m={m} th={{
-        width: 240, muted: k.muted, ink: k.ink, bold: 'Times-Bold', size: 10,
-        grandRow: { borderTopWidth: 1, borderColor: k.accent, paddingTop: 7, marginTop: 3 },
-        grandText: { fontFamily: 'Times-Bold', fontSize: 12.5, color: k.ink },
+      <TotalsBlock m={m} ts={{
+        width: 260,
+        label: { ...mono, fontSize: 7.5, textTransform: 'uppercase', letterSpacing: 0.4, color: N.ink2 },
+        value: { ...mono, fontSize: 8.6, color: N.ink },
+        strong: { fontWeight: 500, color: N.ink },
+        grandRow: { borderTopWidth: 0.75, borderColor: N.ink, marginTop: 5, paddingTop: 8 },
+        grandLabel: { fontWeight: 500, color: N.ink },
+        grandValue: { fontWeight: 500, fontSize: 14, color: a },
       }} />
-      <Mentions m={m} titleStyle={s.mTitle} textStyle={s.mText} columns={false} align="center" />
-      <PageNumber m={m} style={{ right: 64, left: 64, color: k.muted, textAlign: 'center', fontFamily: 'Times-Italic' }} />
+      <Mentions m={m} label={label} text={{ color: N.ink2 }} />
+      <Footer m={m} x={X} style={{ ...mono, color: N.muted }} />
+    </Page>
+  );
+}
+
+/* ================================================================== */
+/* SIGNATURE : grand titre à empattements, style magazine              */
+/* ================================================================== */
+
+function LayoutSignature({ m, t }: LayoutProps) {
+  const a = t.color.accent;
+  const X = 54;
+  return (
+    <Page size="A4" style={basePage({ top: 48, x: X })}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ maxWidth: 280 }}>
+          {m.logo ? <Logo src={m.logo} height={30} /> : <Text style={{ fontSize: 11, fontWeight: 600 }}>{m.sender.name}</Text>}
+        </View>
+        <Badge m={m} />
+      </View>
+
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 30 }}>
+        <Text style={{ fontFamily: SERIF, fontSize: 60, letterSpacing: -1.2, lineHeight: 1 }}>{m.title}</Text>
+        <Text style={{ fontWeight: 500, fontSize: 10, color: N.ink2, paddingBottom: 8 }}>{m.number}</Text>
+      </View>
+      <View style={{ borderTopWidth: 0.75, borderColor: N.ink, marginTop: 12 }} />
+
+      <View style={{ flexDirection: 'row', marginTop: 18 }}>
+        <View style={{ width: '36%', paddingRight: 14 }}>
+          <Party p={m.client} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '36%', paddingRight: 14 }}>
+          <Party p={m.sender} label={m.L.from} labelStyle={eyebrow} nameStyle={partyName} lineStyle={partyLine} />
+        </View>
+        <View style={{ width: '28%' }}>
+          {m.dates.map((d) => (
+            <View key={d.label} style={{ marginBottom: 8 }}>
+              <Text style={[eyebrow, { marginBottom: 3 }]}>{d.label}</Text>
+              <Text style={{ fontWeight: 500 }}>{d.value}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View style={{ marginTop: 26 }} wrap={false}>
+        <Text style={eyebrow}>{m.hero.label}</Text>
+        <Text style={{ fontFamily: SERIF, fontSize: 40, color: a, letterSpacing: -0.6, lineHeight: 1.1, marginTop: 2 }}>{m.hero.value}</Text>
+        {m.hero.note ? <Text style={{ color: N.ink2, marginTop: 5 }}>{m.hero.note}</Text> : null}
+      </View>
+      <Subject m={m} label={eyebrow} text={{ color: N.ink }} style={{ marginTop: 16 }} />
+
+      <View style={{ marginTop: 22 }}>
+        <ItemsTable m={m} ts={{
+          head: { borderBottomWidth: 0.75, borderColor: N.ink, paddingBottom: 6 },
+          headText: eyebrow,
+          row: { paddingVertical: 10, borderBottomWidth: 0.5, borderColor: N.line },
+          label: rowLabel, detail: rowDetail, num: {},
+        }} />
+      </View>
+      <TotalsBlock m={m} ts={{
+        width: 250,
+        label: { color: N.ink2 }, value: { color: N.ink }, strong: { color: N.ink, fontWeight: 600 },
+        grandRow: { borderTopWidth: 0.75, borderColor: N.ink, marginTop: 6, paddingTop: 6 },
+        grandLabel: { fontWeight: 600, color: N.ink, paddingBottom: 3 },
+        grandValue: { fontFamily: SERIF, fontSize: 22, color: a, lineHeight: 1.1 },
+      }} />
+      <Mentions m={m} label={eyebrow} text={{ color: N.ink2 }} />
+      <Footer m={m} x={X} style={{ color: N.muted }} />
     </Page>
   );
 }
@@ -533,11 +628,11 @@ export function DocumentPdf({ doc, lines, settings, extras }: {
 
   return (
     <Document title={`${m.title} ${doc.numero ?? ''}`.trim()} author={settings.company_name} language={m.lang}>
-      {t.layout === 'minimal' ? <LayoutMinimal {...props} />
-        : t.layout === 'bandeau' ? <LayoutBandeau {...props} />
-        : t.layout === 'laterale' ? <LayoutLaterale {...props} />
-        : t.layout === 'elegant' ? <LayoutElegant {...props} />
-        : <LayoutModerne {...props} />}
+      {t.layout === 'carte' ? <LayoutCarte {...props} />
+        : t.layout === 'impact' ? <LayoutImpact {...props} />
+        : t.layout === 'tech' ? <LayoutTech {...props} />
+        : t.layout === 'signature' ? <LayoutSignature {...props} />
+        : <LayoutEssentiel {...props} />}
     </Document>
   );
 }

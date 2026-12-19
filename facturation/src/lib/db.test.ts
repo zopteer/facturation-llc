@@ -56,6 +56,7 @@ describe('migration des anciennes données', () => {
     expect(doc.lang).toBe('fr');
     expect(doc.payments).toEqual([]);
     expect(doc.discount_value).toBe(0);
+    expect(doc.template).toBe('essentiel-noir'); // ancien modèle « moderne-noir » converti
     const [line] = db.getLines('d1');
     expect(line.vat_rate).toBe(20); // la ligne prend le taux du document
     expect(line.discount_percent).toBe(0);

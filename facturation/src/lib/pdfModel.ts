@@ -1,7 +1,7 @@
 // Prépare tout le texte d'un PDF (déjà formaté dans la bonne langue).
 // Les mises en page (components/DocumentPdf.tsx) ne font que l'agencer :
 // un seul endroit pour les règles = moins de bugs d'un modèle à l'autre.
-import { formatDate } from './dates';
+import { formatDate, formatDateLong } from './dates';
 import { docTotals, isPrintableLine, paidCents } from './finance';
 import { pdfLabels, type PdfLabels } from './i18n';
 import { formatMoney, formatNumber, formatPercent, lineTotalCents, type Totals } from './money';
@@ -31,12 +31,25 @@ export interface PdfParty {
   lines: string[];
 }
 
+export interface PdfHero {
+  label: string;               // « Montant dû », « Total du devis »…
+  value: string;               // montant mis en avant
+  note: string;                // « à régler avant le 18 janvier 2027 »…
+}
+
 export interface PdfModel {
   lang: Lang;
   L: PdfLabels;
   title: string;               // « Facture », « Invoice »…
   number: string;              // « Nº 2026-012 » ou « Brouillon du 19/12/2026 »
+  /** Numéro seul (« 2026-012 ») ou « Brouillon ». */
+  numero: string;
   dates: Array<{ label: string; value: string }>;
+  /** Numéro + dates, pour les grilles d'en-tête. */
+  meta: Array<{ label: string; value: string }>;
+  hero: PdfHero;
+  /** Pastille d'état : « Payée », « Annulée » ou vide. */
+  badge: string;
   sender: PdfParty;
   client: PdfParty;
   logo: string;
@@ -202,12 +215,37 @@ export function buildPdfModel(
       : doc.type === 'facture' && doc.quote_id ? L.fromQuote(extras.relatedNumero) : '')
     : '';
 
+  /* --- Montant mis en avant --- */
+  const long = (iso: string | null) => formatDateLong(iso, lang);
+  const finalRow = out[out.length - 1];
+  let hero: PdfHero;
+  if (doc.type === 'devis') {
+    hero = { label: L.quoteTotal, value: finalRow.value, note: doc.due_date ? L.validUntilLong(long(doc.due_date)) : '' };
+  } else if (doc.type === 'avoir') {
+    hero = { label: L.creditTotal, value: finalRow.value, note: reference };
+  } else if (doc.status === 'payee') {
+    hero = { label: L.paidTotal, value: money(totals.totalTTCCents), note: doc.paid_at ? L.paidOn(long(doc.paid_at)) : '' };
+  } else {
+    hero = {
+      label: showBalance ? L.balanceDue : L.amountDue,
+      value: finalRow.value,
+      note: doc.due_on_receipt ? L.dueOnReceipt : doc.due_date ? L.dueBy(long(doc.due_date)) : '',
+    };
+  }
+  const badge = doc.type === 'facture' && doc.status === 'payee' ? L.badgePaid
+    : doc.type === 'facture' && doc.status === 'annulee' ? L.badgeVoid : '';
+  const numero = doc.numero ?? L.draft;
+
   return {
     lang,
     L,
     title: L.docTitle[doc.type],
     number: doc.numero ? `${L.numberPrefix}\u00A0${doc.numero}` : `${L.draftOf} ${formatDate(doc.issue_date, lang)}`,
+    numero,
     dates,
+    meta: [{ label: L.docNumber[doc.type], value: numero }, ...dates],
+    hero,
+    badge,
     sender,
     client,
     logo: settings.logo?.startsWith('data:image/') ? settings.logo : '',

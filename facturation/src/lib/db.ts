@@ -10,7 +10,7 @@ import { CURRENCIES } from './money';
 import { addDays, isValidISODate, todayISO } from './dates';
 import { balanceCents, docTotals, paidCents } from './finance';
 import { nextDocumentNumber } from './numbering';
-import { DEFAULT_TEMPLATE, TEMPLATES } from './templates';
+import { DEFAULT_TEMPLATE, normalizeTemplateId } from './templates';
 
 const KEY = {
   settings: 'fact_settings_v1',
@@ -97,7 +97,7 @@ function normalizeSettings(raw: Partial<SettingsRow> | null | undefined): Settin
   const s = { ...DEFAULT_SETTINGS, ...(raw ?? {}) } as SettingsRow;
   if (!CURRENCIES.includes(s.default_currency)) s.default_currency = 'EUR';
   if (s.default_lang !== 'en') s.default_lang = 'fr';
-  if (!TEMPLATES.some((t) => t.id === s.default_template)) s.default_template = DEFAULT_TEMPLATE;
+  s.default_template = normalizeTemplateId(s.default_template);
   s.default_vat_rate = num(s.default_vat_rate);
   s.default_due_days = Math.max(0, Math.round(num(s.default_due_days, 30)));
   s.default_quote_days = Math.max(0, Math.round(num(s.default_quote_days, 30)));
@@ -249,7 +249,7 @@ function normalizeDocument(raw: Omit<Partial<DocumentRow>, 'status'> & { status?
     subject: str(raw.subject),
     notes: str(raw.notes),
     footer: str(raw.footer),
-    template: TEMPLATES.some((t) => t.id === raw.template) ? str(raw.template) : DEFAULT_TEMPLATE,
+    template: normalizeTemplateId(str(raw.template)),
     quote_id: raw.quote_id ? str(raw.quote_id) : null,
     invoice_id: raw.invoice_id ? str(raw.invoice_id) : null,
     payments: Array.isArray(raw.payments)

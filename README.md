@@ -10,7 +10,8 @@ comme une vraie appli, et fonctionne hors ligne.
 
 - **Factures, devis, avoirs** : numérotation automatique par année (`2026-001`),
   devis transformé en facture en un clic, avoir total ou partiel.
-- **20 modèles de PDF** (5 mises en page × 4 couleurs), avec votre logo.
+- **30 modèles de PDF** (5 mises en page × 6 couleurs), au style des factures
+  des grandes entreprises tech, avec votre logo et des polices modernes.
 - **Français ou anglais, euros ou dollars**, choisis pour chaque document
   (`12,50 €` en français, `$1,234.56` en anglais).
 - **Prestations** : quantité, unité, prix (avec une virgule ou un point), TVA

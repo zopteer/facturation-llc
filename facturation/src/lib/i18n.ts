@@ -50,6 +50,19 @@ export interface PdfLabels {
   page: (n: number, total: number) => string;
   vatNumber: string;
   paymentMethod: Record<PaymentMethod, string>;
+  /* Encadré « montant à payer » des modèles modernes. */
+  docNumber: Record<DocumentType, string>;   // « Nº de facture » / « Invoice number »
+  draft: string;                              // « Brouillon » / « Draft »
+  amountDue: string;
+  quoteTotal: string;
+  creditTotal: string;
+  paidTotal: string;
+  dueBy: (date: string) => string;
+  dueOnReceipt: string;
+  validUntilLong: (date: string) => string;
+  paidOn: (date: string) => string;
+  badgePaid: string;
+  badgeVoid: string;
 }
 
 const FR: PdfLabels = {
@@ -99,6 +112,18 @@ const FR: PdfLabels = {
   page: (n, total) => `Page ${n} / ${total}`,
   vatNumber: 'TVA',
   paymentMethod: { virement: 'Virement', cheque: 'Chèque', carte: 'Carte', especes: 'Espèces', autre: 'Autre' },
+  docNumber: { facture: 'Nº de facture', devis: 'Nº de devis', avoir: 'Nº d’avoir' },
+  draft: 'Brouillon',
+  amountDue: 'Montant dû',
+  quoteTotal: 'Total du devis',
+  creditTotal: 'Montant de l’avoir',
+  paidTotal: 'Montant réglé',
+  dueBy: (date) => `à régler avant le ${date}`,
+  dueOnReceipt: 'à régler à réception',
+  validUntilLong: (date) => `valable jusqu’au ${date}`,
+  paidOn: (date) => `réglée le ${date}`,
+  badgePaid: 'Payée',
+  badgeVoid: 'Annulée',
 };
 
 const EN: PdfLabels = {
@@ -148,6 +173,18 @@ const EN: PdfLabels = {
   page: (n, total) => `Page ${n} of ${total}`,
   vatNumber: 'VAT',
   paymentMethod: { virement: 'Bank transfer', cheque: 'Check', carte: 'Card', especes: 'Cash', autre: 'Other' },
+  docNumber: { facture: 'Invoice number', devis: 'Quote number', avoir: 'Credit note number' },
+  draft: 'Draft',
+  amountDue: 'Amount due',
+  quoteTotal: 'Quote total',
+  creditTotal: 'Credit amount',
+  paidTotal: 'Amount paid',
+  dueBy: (date) => `due ${date}`,
+  dueOnReceipt: 'due on receipt',
+  validUntilLong: (date) => `valid until ${date}`,
+  paidOn: (date) => `paid on ${date}`,
+  badgePaid: 'Paid',
+  badgeVoid: 'Void',
 };
 
 export function pdfLabels(lang: Lang): PdfLabels {

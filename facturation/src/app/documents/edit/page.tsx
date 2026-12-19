@@ -9,9 +9,9 @@ import { PAYMENT_METHOD_LABELS, TYPE_LABELS, documentName } from '@/lib/labels';
 import { mailtoUrl, reminderEmail, sendEmail } from '@/lib/messages';
 import { CURRENCIES, formatMoney, formatPercent, lineTotalCents } from '@/lib/money';
 import { downloadPdf, previewPdf, sharePdf } from '@/lib/pdfExport';
-import { TEMPLATES } from '@/lib/templates';
 import { useStore, useToday } from '@/lib/useStore';
 import type { DocumentLineRow, DocumentRow, PaymentMethod } from '@/lib/types';
+import { TemplatePicker } from '@/components/TemplatePicker';
 import { DecimalInput, Flash, Notice, StatusBadge, useFlash } from '@/components/ui';
 
 const UNITS = ['h', 'heure', 'jour', 'demi-journée', 'semaine', 'mois', 'forfait', 'pièce', 'km', 'mot', 'page'];
@@ -538,15 +538,7 @@ function Editor() {
             </select>
           </label>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {TEMPLATES.map((t) => (
-            <button key={t.id} type="button" onClick={() => patch({ template: t.id })}
-              className={`flex items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors ${doc.template === t.id ? 'border-cyan bg-[rgba(61,240,228,0.08)] font-semibold text-cyan' : 'border-line hover:border-sepia'}`}>
-              <span className="h-4 w-4 shrink-0 rounded-full border border-line" style={{ backgroundColor: t.colors.accent }} />
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <TemplatePicker value={doc.template} onChange={(template) => patch({ template })} />
       </section>
 
       {/* Récapitulatif collé en bas (mobile) */}

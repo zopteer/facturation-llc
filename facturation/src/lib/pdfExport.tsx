@@ -5,7 +5,8 @@ import { pdf } from '@react-pdf/renderer';
 import { DocumentPdf } from '@/components/DocumentPdf';
 import { creditedCents, getDocument, getSettings, listClients } from './db';
 import { pdfLabels } from './i18n';
-import { todayISO, addDays } from './dates';
+import { todayISO } from './dates';
+import { sampleDocument } from './sample';
 import type { ClientRow, DocumentLineRow, DocumentRow, Lang, SettingsRow } from './types';
 
 /** Coordonnées client à imprimer : à jour pour un brouillon, figées sinon
@@ -78,25 +79,7 @@ export async function previewPdf(doc: DocumentRow, lines: DocumentLineRow[]): Pr
 
 /** Facture d'exemple, pour voir le rendu des réglages (logo, coordonnées, modèle). */
 export async function previewSample(settings: SettingsRow, template: string, lang: Lang): Promise<void> {
-  const issue = todayISO();
-  const doc: DocumentRow = {
-    id: 'exemple', type: 'facture', numero: `${issue.slice(0, 4)}-001`, client_id: null,
-    client_snapshot: lang === 'en'
-      ? { company: 'Acme Corp', first_name: 'Jane', last_name: 'Doe', address: '500 Market Street', postal_code: 'CA 94105', city: 'San Francisco', country: 'USA', email: 'jane@acme.example' }
-      : { company: 'Client Exemple SARL', first_name: 'Marie', last_name: 'Durand', address: '12 rue des Lilas', postal_code: '75011', city: 'Paris', country: 'France', email: 'marie@exemple.fr' },
-    issue_date: issue, due_date: addDays(issue, settings.default_due_days || 30), due_on_receipt: false,
-    currency: settings.default_currency, lang, vat_rate: settings.default_vat_rate, vat_na: settings.default_vat_rate === 0,
-    discount_type: 'percent', discount_value: 0, status: 'envoyee', payment_cheque: false, payment_transfer: true,
-    subject: lang === 'en' ? 'Website redesign' : 'Refonte du site internet', notes: '', footer: settings.footer_default,
-    template, quote_id: null, invoice_id: null, payments: [], sent_at: null, paid_at: null, created_at: new Date().toISOString(),
-  };
-  const line = (i: number, label: string, details: string, unit: string, quantity: number, price: number): DocumentLineRow => ({
-    id: `l${i}`, document_id: doc.id, label, details, unit, quantity, unit_price_cents: price,
-    vat_rate: settings.default_vat_rate, discount_percent: 0, position: i,
-  });
-  const lines = lang === 'en'
-    ? [line(0, 'Design mockups', 'Home page and 4 inner pages', 'day', 3, 45000), line(1, 'Development', '', 'h', 12.5, 8000), line(2, 'Hosting', '', 'month', 12, 1500)]
-    : [line(0, 'Maquettes graphiques', 'Accueil et 4 pages intérieures', 'jour', 3, 45000), line(1, 'Développement', '', 'h', 12.5, 8000), line(2, 'Hébergement', '', 'mois', 12, 1500)];
+  const { doc, lines } = sampleDocument(settings, template, lang, todayISO());
   await openBlob(() => pdf(<DocumentPdf doc={doc} lines={lines} settings={settings} />).toBlob(), 'exemple.pdf');
 }
 
