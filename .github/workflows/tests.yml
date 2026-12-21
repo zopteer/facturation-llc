@@ -28,7 +28,9 @@ jobs:
       - run: npm ci
       - name: Vérification du code (TypeScript + lint)
         run: npx tsc --noEmit && npm run lint
-      - name: Tests (calculs, stockage, 30 modèles de PDF)
+      - name: Outil qui transforme les PDF en images (test de lecture du QR code)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - name: Tests (calculs, stockage, 30 modèles de PDF, QR code)
         run: npm test
       - name: Navigateur pour les tests de bout en bout
         run: npx playwright install --with-deps chromium

@@ -213,8 +213,18 @@ test('aperçu du PDF : s’ouvre dans un nouvel onglet (facture et exemple des r
   // dès le clic (sinon bloqué comme pop-up), puis recevoir le PDF.
   const pdfOpens = async (button: string) => {
     const [tab] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: button }).click()]);
-    await tab.waitForURL(/^blob:/);
-    await tab.close();
+    // Navigateur avec lecteur PDF : l'onglet affiche le PDF (adresse blob:).
+    // Sans lecteur PDF (navigateur sans écran des tests GitHub) : l'onglet télécharge le PDF.
+    const never = new Promise<string>(() => {});
+    const outcome = await Promise.race([
+      tab.waitForURL(/^blob:/).then(() => 'affiché', () => never),
+      tab.waitForEvent('download').then(async (d) => {
+        const head = readFileSync((await d.path())!).subarray(0, 5).toString('latin1');
+        return head === '%PDF-' ? 'téléchargé' : `fichier inattendu (${head})`;
+      }, () => never),
+    ]);
+    expect(['affiché', 'téléchargé']).toContain(outcome);
+    if (!tab.isClosed()) await tab.close();
   };
   await page.goto('clients/');
   await page.getByLabel('Société (laisser vide pour un particulier)').fill('Aperçu SARL');
