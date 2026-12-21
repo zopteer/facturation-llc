@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { StorageFullError } from '@/lib/db';
+import { hasAnyData, StorageFullError } from '@/lib/db';
+import { requestPersistentStorage } from '@/lib/backup';
 
 const NAV = [
   { href: '/', label: 'Tableau de bord' },
@@ -29,6 +30,9 @@ function useAppRuntime() {
     };
     window.addEventListener('error', onError);
     window.addEventListener('unhandledrejection', onError);
+    // Demande au navigateur de ne jamais effacer les factures (dès qu'il y en a,
+    // pour ne pas solliciter un simple visiteur).
+    if (hasAnyData()) requestPersistentStorage();
     if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
       navigator.serviceWorker.register(`${BASE_PATH}/sw.js`, { scope: `${BASE_PATH}/` }).catch(() => {});
     }

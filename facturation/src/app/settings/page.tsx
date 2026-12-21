@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/lib/useStore';
-import { exportData, getSettings, importData, markBackupDone, saveSettings, StorageFullError } from '@/lib/db';
+import { getSettings, importData, saveSettings, StorageFullError } from '@/lib/db';
+import { downloadBackup, isInstalledApp, isIos, requestPersistentStorage } from '@/lib/backup';
 import { formatDate } from '@/lib/dates';
 import { CURRENCIES } from '@/lib/money';
 import { preloadPdf, previewSample } from '@/lib/pdfExport';
@@ -60,6 +61,38 @@ function Section({ id, title, children }: { id?: string; title: string; children
       <p className="eyebrow">{title}</p>
       {children}
     </section>
+  );
+}
+
+/** Le navigateur a-t-il promis de ne jamais effacer les données ? Et conseil iPhone. */
+function StorageProtection() {
+  const [state, setState] = useState<{ granted: boolean | null; iosBrowser: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    requestPersistentStorage().then((granted) => {
+      if (alive) setState({ granted, iosBrowser: isIos() && !isInstalledApp() });
+    });
+    return () => { alive = false; };
+  }, []);
+  if (!state) return null;
+  return (
+    <div className="mb-3 space-y-2" data-testid="protection-stockage">
+      {state.granted ? (
+        <Notice>Protection activée : le navigateur s’est engagé à ne pas effacer vos données pour faire de la place.</Notice>
+      ) : (
+        <Notice tone="warn">
+          Le navigateur n’a pas activé la protection de vos données : il pourrait les effacer s’il manque de place.
+          Téléchargez une sauvegarde régulièrement.
+        </Notice>
+      )}
+      {state.iosBrowser && (
+        <Notice tone="warn">
+          Sur iPhone, Safari peut effacer les données d’un site resté plusieurs jours sans être ouvert.
+          Installez l’appli : bouton Partager, puis « Sur l’écran d’accueil ». L’appli installée a son propre
+          stockage : téléchargez d’abord une sauvegarde ici, puis importez-la dans l’appli installée.
+        </Notice>
+      )}
+    </div>
   );
 }
 
@@ -123,18 +156,8 @@ export default function SettingsPage() {
     }
   }
 
-  function downloadBackup() {
-    const blob = new Blob([exportData()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement('a'), {
-      href: url,
-      download: `facturation-wail-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`,
-    });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    markBackupDone();
+  function backup() {
+    downloadBackup();
     setDraft((cur) => (cur ? { ...cur, last_backup_at: getSettings().last_backup_at } : cur));
     flash('Sauvegarde téléchargée ✓');
   }
@@ -288,6 +311,7 @@ export default function SettingsPage() {
           Vos données sont stockées uniquement dans ce navigateur. Téléchargez régulièrement une
           sauvegarde pour ne rien perdre, ou pour les transférer sur un autre appareil (PC ↔ iPhone).
         </p>
+        <StorageProtection />
         <div className="mb-4">
           <Notice tone={s.last_backup_at ? 'info' : 'warn'}>
             {s.last_backup_at
@@ -296,7 +320,7 @@ export default function SettingsPage() {
           </Notice>
         </div>
         <div className="flex flex-wrap gap-3">
-          <button onClick={downloadBackup} className="btn-primary">Télécharger une sauvegarde</button>
+          <button onClick={backup} className="btn-primary">Télécharger une sauvegarde</button>
           <button onClick={() => fileInput.current?.click()} className="btn-ghost">Importer une sauvegarde</button>
           <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={handleImport} />
         </div>

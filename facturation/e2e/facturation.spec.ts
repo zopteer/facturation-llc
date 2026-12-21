@@ -225,6 +225,51 @@ test('aperçu du PDF : s’ouvre dans un nouvel onglet (facture et exemple des r
   await pdfOpens('Aperçu d’une facture exemple');
 });
 
+test('sauvegarde : rappel, téléchargement en un clic, puis import sur un autre appareil', async ({ page, browser }) => {
+  await page.goto('clients/');
+  await page.getByLabel('Société (laisser vide pour un particulier)').fill('Sauvegarde SAS');
+  await page.getByRole('button', { name: 'Ajouter le client' }).click();
+  await page.locator('li', { hasText: 'Sauvegarde SAS' }).getByRole('button', { name: '+ Facture' }).click();
+  await page.waitForURL(/edit/);
+  await page.getByLabel('Désignation ligne 1').fill('Mission de conseil');
+  await page.getByLabel('Désignation ligne 1').blur();
+
+  await page.goto('./');
+  await expect(page.getByText('Aucune sauvegarde de vos données')).toBeVisible();
+  const [dl] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Télécharger une sauvegarde maintenant' }).click(),
+  ]);
+  expect(dl.suggestedFilename()).toMatch(/^facturation-wail-sauvegarde-\d{4}-\d{2}-\d{2}\.json$/);
+  const file = (await dl.path())!;
+  expect(readFileSync(file, 'utf8')).toContain('Mission de conseil');
+  await expect(page.getByText('Aucune sauvegarde de vos données')).toBeHidden(); // rappel levé
+
+  // « Autre appareil » : navigateur vierge, on importe le fichier.
+  const other = await browser.newContext();
+  const page2 = await other.newPage();
+  page2.on('dialog', (d) => d.accept());
+  await page2.goto('settings/');
+  await page2.locator('#sauvegarde input[type="file"]').setInputFiles(file);
+  await page2.waitForLoadState('load');
+  await page2.goto('documents/');
+  await expect(page2.locator('main')).toContainText('Sauvegarde SAS');
+  await other.close();
+});
+
+test('protection des données : état affiché dans les réglages', async ({ page }) => {
+  // Navigateur qui accorde la protection.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { persisted: async () => false, persist: async () => true, estimate: async () => ({}) },
+    });
+  });
+  await page.goto('settings/');
+  await expect(page.getByTestId('protection-stockage')).toContainText('Protection activée');
+  await expect(page.getByTestId('protection-stockage')).not.toContainText('écran d’accueil'); // pas sur ordinateur
+});
+
 test('choix du modèle : aperçus visibles et choix enregistré', async ({ page }) => {
   await page.goto('settings/');
   const layouts = page.getByRole('radiogroup', { name: 'Mise en page' });
@@ -278,6 +323,11 @@ test.describe('iPhone', () => {
       expect(await sticksOut(page)).toEqual([]);
     });
   }
+
+  test('Safari sur iPhone : conseil d’installer l’appli pour protéger les données', async ({ page }) => {
+    await page.goto('settings/');
+    await expect(page.getByTestId('protection-stockage')).toContainText('Sur l’écran d’accueil');
+  });
 
   test('rien ne dépasse sur le côté : facture remplie (brouillon, puis finalisée)', async ({ page }) => {
     await page.goto('catalogue/');

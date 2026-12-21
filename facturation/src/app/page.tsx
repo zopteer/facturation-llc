@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createDraft, getSettings, hasAnyData, linesByDocument, listDocuments } from '@/lib/db';
-import { daysBetween } from '@/lib/dates';
+import { backupReminder, downloadBackup } from '@/lib/backup';
 import { documentName } from '@/lib/labels';
 import { formatMoney, type Currency } from '@/lib/money';
 import { overview, summarize, type ByCurrency } from '@/lib/report';
@@ -39,8 +39,7 @@ export default function Dashboard() {
   const o = overview(rows, today);
   const overdue = rows.filter((r) => r.status.key === 'retard').sort((a, b) => b.daysLate - a.daysLate).slice(0, 5);
   const recent = rows.slice(0, 6);
-  const lastBackup = store.settings.last_backup_at;
-  const backupAge = lastBackup ? daysBetween(lastBackup.slice(0, 10), today) : Infinity;
+  const reminder = backupReminder(store.hasData, store.settings.last_backup_at, store.docs, today);
   const profileMissing = !store.settings.company_name.trim();
 
   return (
@@ -58,10 +57,16 @@ export default function Dashboard() {
           Commencez par renseigner votre société (nom, adresse, IBAN, logo) : <Link href="/settings" className="link">ouvrir les Réglages</Link>.
         </Notice>
       )}
-      {store.hasData && backupAge > 14 && (
+      {reminder && (
         <Notice tone="warn">
-          {lastBackup ? `Dernière sauvegarde il y a ${backupAge} jours.` : 'Aucune sauvegarde de vos données pour l’instant.'}{' '}
-          Vos factures ne vivent que dans ce navigateur : <Link href="/settings#sauvegarde" className="link">télécharger une sauvegarde</Link>.
+          <span className="block">
+            {reminder.never ? 'Aucune sauvegarde de vos données pour l’instant.' : `Dernière sauvegarde il y a ${reminder.days} jours`}
+            {!reminder.never && (reminder.newDocs > 0
+              ? `, ${reminder.newDocs} document${reminder.newDocs > 1 ? 's' : ''} créé${reminder.newDocs > 1 ? 's' : ''} depuis.`
+              : '.')}{' '}
+            Vos factures ne vivent que dans cet appareil.
+          </span>
+          <button type="button" className="link mt-1 text-left font-semibold" onClick={downloadBackup}>Télécharger une sauvegarde maintenant</button>
         </Notice>
       )}
 
