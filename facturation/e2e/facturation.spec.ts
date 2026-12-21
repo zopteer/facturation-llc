@@ -1,6 +1,6 @@
 // Parcours complets dans un vrai navigateur : réglages, clients, catalogue,
 // factures (prix « 12,50 », suppression de ligne), paiements, devis, avoirs,
-// PDF (texte vérifié), export CSV, hors ligne et affichage iPhone.
+// PDF (texte vérifié), export CSV, hors ligne et affichage iPhone (rien ne dépasse).
 import { readFileSync } from 'node:fs';
 import { devices, expect, test, type Page } from '@playwright/test';
 
@@ -226,14 +226,64 @@ test('choix du modèle : aperçus visibles et choix enregistré', async ({ page 
 // Dimensions et tactile d'un iPhone, rendu par Chromium.
 const { defaultBrowserType: _webkit, ...iPhone } = devices['iPhone 13'];
 
+/** Ce qui dépasse sur le côté : de sa carte, ou de l'écran (hors zones qui défilent exprès). */
+async function sticksOut(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const out: string[] = [];
+    if (document.documentElement.scrollWidth > vw) out.push(`la page défile de côté (${document.documentElement.scrollWidth - vw} px)`);
+    for (const el of document.querySelectorAll<HTMLElement>('main *')) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      let scrolls = false;
+      for (let a = el.parentElement; a && !a.classList.contains('card'); a = a.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(a).overflowX)) { scrolls = true; break; }
+      }
+      if (scrolls) continue;
+      const card = el.parentElement?.closest('.card');
+      const box = card ? card.getBoundingClientRect() : { left: 0, right: vw };
+      if (r.right > box.right + 0.5 || r.left < box.left - 0.5) {
+        const name = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+        out.push(`${el.tagName.toLowerCase()} « ${name} » : ${Math.round(r.left)}→${Math.round(r.right)}, cadre ${Math.round(box.left)}→${Math.round(box.right)}`);
+      }
+    }
+    return out;
+  });
+}
+
 test.describe('iPhone', () => {
   test.use(iPhone);
   for (const p of ['./', 'documents/', 'clients/', 'catalogue/', 'stats/', 'settings/']) {
-    test(`pas de défilement horizontal : ${p}`, async ({ page }) => {
+    test(`rien ne dépasse sur le côté : ${p}`, async ({ page }) => {
       await page.goto(p);
       await expect(page.locator('h1').first()).toBeVisible();
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow).toBeLessThanOrEqual(0);
+      expect(await sticksOut(page)).toEqual([]);
     });
   }
+
+  test('rien ne dépasse sur le côté : facture remplie (brouillon, puis finalisée)', async ({ page }) => {
+    await page.goto('catalogue/');
+    await page.getByLabel('Désignation').fill('Développement');
+    await page.getByLabel('Prix unitaire HT').fill('80');
+    await page.getByRole('button', { name: 'Ajouter au catalogue' }).click();
+    await page.goto('clients/');
+    await page.getByLabel('Société (laisser vide pour un particulier)').fill('Établissements Durand & Fils');
+    await page.getByRole('button', { name: 'Ajouter le client' }).click();
+    await page.locator('li', { hasText: 'Établissements Durand' }).getByRole('button', { name: '+ Facture' }).click();
+    await page.waitForURL(/edit/);
+    await page.getByLabel('Désignation ligne 1').fill('Refonte complète du site internet');
+    await page.getByLabel('Prix unitaire HT').first().fill('1234,56');
+    await page.getByLabel('Valeur de la remise').fill('10');
+    await page.getByLabel('Désignation ligne 1').click();
+    expect(await sticksOut(page)).toEqual([]);
+
+    await page.getByRole('button', { name: /^Finaliser/ }).first().click();
+    await expect(page.getByRole('heading', { name: `Facture ${YEAR}-001` })).toBeVisible();
+    expect(await sticksOut(page)).toEqual([]);
+    for (const p of ['./', 'documents/', 'clients/', 'catalogue/', 'stats/']) {
+      await page.goto(p);
+      await expect(page.locator('h1').first()).toBeVisible();
+      expect(await sticksOut(page), p).toEqual([]);
+    }
+  });
 });

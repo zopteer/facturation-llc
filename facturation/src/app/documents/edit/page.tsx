@@ -157,13 +157,13 @@ function PaymentsSection({ doc, total, credited, balance, today, onDone }: {
       )}
       {open && balance > 0 && (
         <form onSubmit={add} className="mt-4 grid grid-cols-2 items-end gap-2 sm:grid-cols-[9rem_8rem_8rem_1fr_auto]">
-          <label className="text-xs text-faded">Date
+          <label className="min-w-0 text-xs text-faded">Date
             <input type="date" className="field amount mt-1" value={date || today} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="text-xs text-faded">Montant
+          <label className="min-w-0 text-xs text-faded">Montant
             <DecimalInput kind="money" value={amount} onChange={setAmount} className="field amount mt-1" />
           </label>
-          <label className="text-xs text-faded">Moyen
+          <label className="min-w-0 text-xs text-faded">Moyen
             <select className="select mt-1" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
               {Object.entries(PAYMENT_METHOD_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
@@ -378,12 +378,12 @@ function Editor() {
         <section className="card p-5">
           <h2 className="eyebrow mb-4">Dates et objet</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="text-sm text-sepia">Date d’émission
+            <label className="min-w-0 text-sm text-sepia">Date d’émission
               <input type="date" className="field amount mt-1" value={doc.issue_date} onChange={(e) => changeIssueDate(e.target.value)} />
             </label>
             {doc.type !== 'avoir' && (
-              <div className="text-sm text-sepia">
-                <label>{doc.type === 'devis' ? 'Valable jusqu’au' : 'Échéance de paiement'}
+              <div className="min-w-0 text-sm text-sepia">
+                <label className="block">{doc.type === 'devis' ? 'Valable jusqu’au' : 'Échéance de paiement'}
                   <input type="date" className="field amount mt-1" value={doc.due_date ?? ''} min={doc.issue_date}
                     disabled={doc.due_on_receipt}
                     onChange={(e) => patch({ due_date: e.target.value || null, due_on_receipt: false })} />
@@ -457,15 +457,21 @@ function Editor() {
             </div>
             <div>
               <span className="text-sm text-sepia">Remise sur le total</span>
+              {/* Largeurs portées par des blocs autour : .select et .field (width: 100 %)
+                  l'emportent sur les classes w-… posées directement sur eux. */}
               <div className="mt-1 flex gap-2">
-                <select className="select w-24 shrink-0" value={doc.discount_type} aria-label="Type de remise"
-                  onChange={(e) => patch({ discount_type: e.target.value as DocumentRow['discount_type'], discount_value: 0 })}>
-                  <option value="percent">%</option>
-                  <option value="amount">{doc.currency === 'EUR' ? '€' : '$'}</option>
-                </select>
-                <DecimalInput kind={doc.discount_type === 'amount' ? 'money' : 'number'} value={doc.discount_value}
-                  max={doc.discount_type === 'percent' ? 100 : undefined} ariaLabel="Valeur de la remise"
-                  onChange={(n) => patch({ discount_value: n })} />
+                <div className="w-24 shrink-0">
+                  <select className="select" value={doc.discount_type} aria-label="Type de remise"
+                    onChange={(e) => patch({ discount_type: e.target.value as DocumentRow['discount_type'], discount_value: 0 })}>
+                    <option value="percent">%</option>
+                    <option value="amount">{doc.currency === 'EUR' ? '€' : '$'}</option>
+                  </select>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <DecimalInput kind={doc.discount_type === 'amount' ? 'money' : 'number'} value={doc.discount_value}
+                    max={doc.discount_type === 'percent' ? 100 : undefined} ariaLabel="Valeur de la remise"
+                    onChange={(n) => patch({ discount_value: n })} />
+                </div>
               </div>
             </div>
           </div>
