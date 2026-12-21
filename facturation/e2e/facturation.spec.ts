@@ -207,6 +207,24 @@ test('hors ligne dès la première visite : client, facture et PDF', async ({ pa
   await context.setOffline(false);
 });
 
+test('aperçu du PDF : s’ouvre dans un nouvel onglet (facture et exemple des réglages)', async ({ page, context }) => {
+  // Le moteur PDF est chargé à la demande : l'onglet doit quand même s'ouvrir
+  // dès le clic (sinon bloqué comme pop-up), puis recevoir le PDF.
+  const pdfOpens = async (button: string) => {
+    const [tab] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: button }).click()]);
+    await tab.waitForURL(/^blob:/);
+    await tab.close();
+  };
+  await page.goto('clients/');
+  await page.getByLabel('Société (laisser vide pour un particulier)').fill('Aperçu SARL');
+  await page.getByRole('button', { name: 'Ajouter le client' }).click();
+  await page.locator('li', { hasText: 'Aperçu SARL' }).getByRole('button', { name: '+ Facture' }).click();
+  await page.waitForURL(/edit/);
+  await pdfOpens('Aperçu'); // clic immédiat, moteur pas encore préchargé
+  await page.goto('settings/');
+  await pdfOpens('Aperçu d’une facture exemple');
+});
+
 test('choix du modèle : aperçus visibles et choix enregistré', async ({ page }) => {
   await page.goto('settings/');
   const layouts = page.getByRole('radiogroup', { name: 'Mise en page' });

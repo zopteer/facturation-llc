@@ -1,26 +1,23 @@
 'use client';
-// Génération du PDF dans le navigateur, puis téléchargement, partage
-// (feuille de partage iPhone : Mail, WhatsApp…) ou aperçu.
-import { pdf } from '@react-pdf/renderer';
-import { DocumentPdf } from '@/components/DocumentPdf';
-import { creditedCents, getDocument, getSettings, listClients } from './db';
+// Téléchargement, partage (feuille de partage iPhone : Mail, WhatsApp…) et
+// aperçu des PDF. Ce fichier reste léger : le moteur PDF (pdfRender.tsx,
+// ~1,5 Mo) n'est chargé qu'au besoin, ce qui ouvre l'éditeur bien plus vite.
+// Les pages appellent preloadPdf() une fois affichées pour qu'il soit prêt
+// avant le premier clic.
 import { pdfLabels } from './i18n';
-import { todayISO } from './dates';
-import { sampleDocument } from './sample';
-import type { ClientRow, DocumentLineRow, DocumentRow, Lang, SettingsRow } from './types';
+import type { DocumentLineRow, DocumentRow, Lang, SettingsRow } from './types';
 
-/** Coordonnées client à imprimer : à jour pour un brouillon, figées sinon
- *  (complétées depuis le carnet si un champ manquait, ex. SIRET ajouté après). */
-function resolveClient(doc: DocumentRow): DocumentRow {
-  if (!doc.client_id) return doc;
-  const client = listClients().find((c) => c.id === doc.client_id);
-  if (!client) return doc;
-  const { default_currency: _c, default_lang: _l, ...fresh } = client;
-  if (doc.status === 'brouillon') return { ...doc, client_snapshot: fresh };
-  const filled = Object.fromEntries(
-    Object.entries(doc.client_snapshot ?? {}).filter(([, v]) => v !== '' && v != null),
-  ) as Partial<ClientRow>;
-  return { ...doc, client_snapshot: { ...fresh, ...filled } };
+let renderer: Promise<typeof import('./pdfRender')> | null = null;
+
+function loadRenderer() {
+  renderer ??= import('./pdfRender').catch((e) => { renderer = null; throw e; });
+  return renderer;
+}
+
+/** Charge le moteur PDF en tâche de fond, sans gêner l'affichage de la page. */
+export function preloadPdf(): () => void {
+  const t = setTimeout(() => { loadRenderer().catch(() => {}); }, 1200);
+  return () => clearTimeout(t);
 }
 
 export function pdfFilename(doc: DocumentRow): string {
@@ -31,16 +28,7 @@ export function pdfFilename(doc: DocumentRow): string {
 }
 
 export async function buildPdfBlob(doc: DocumentRow, lines: DocumentLineRow[]): Promise<Blob> {
-  const settings = getSettings();
-  const resolved = resolveClient(doc);
-  const relatedId = doc.type === 'avoir' ? doc.invoice_id : doc.quote_id;
-  const related = relatedId ? getDocument(relatedId) : null;
-  return pdf(
-    <DocumentPdf doc={resolved} lines={lines} settings={settings} extras={{
-      creditedCents: doc.type === 'facture' ? creditedCents(doc.id) : 0,
-      relatedNumero: related?.numero ?? null,
-    }} />,
-  ).toBlob();
+  return (await loadRenderer()).documentBlob(doc, lines);
 }
 
 function triggerDownload(blob: Blob, filename: string) {
@@ -58,7 +46,7 @@ export async function downloadPdf(doc: DocumentRow, lines: DocumentLineRow[]): P
 }
 
 async function openBlob(make: () => Promise<Blob>, filename: string): Promise<void> {
-  // L'onglet est ouvert tout de suite (sinon bloqué comme « pop-up »).
+  // L'onglet est ouvert tout de suite, avant toute attente (sinon bloqué comme « pop-up »).
   const win = window.open('', '_blank');
   try {
     const blob = await make();
@@ -79,8 +67,7 @@ export async function previewPdf(doc: DocumentRow, lines: DocumentLineRow[]): Pr
 
 /** Facture d'exemple, pour voir le rendu des réglages (logo, coordonnées, modèle). */
 export async function previewSample(settings: SettingsRow, template: string, lang: Lang): Promise<void> {
-  const { doc, lines } = sampleDocument(settings, template, lang, todayISO());
-  await openBlob(() => pdf(<DocumentPdf doc={doc} lines={lines} settings={settings} />).toBlob(), 'exemple.pdf');
+  await openBlob(async () => (await loadRenderer()).sampleBlob(settings, template, lang), 'exemple.pdf');
 }
 
 /**

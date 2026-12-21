@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import * as db from '@/lib/db';
@@ -8,7 +8,7 @@ import { balanceCents, displayStatus, docTotals, effectiveDueDate, paidCents } f
 import { PAYMENT_METHOD_LABELS, TYPE_LABELS, documentName } from '@/lib/labels';
 import { mailtoUrl, reminderEmail, sendEmail } from '@/lib/messages';
 import { CURRENCIES, formatMoney, formatPercent, lineTotalCents } from '@/lib/money';
-import { downloadPdf, previewPdf, sharePdf } from '@/lib/pdfExport';
+import { downloadPdf, preloadPdf, previewPdf, sharePdf } from '@/lib/pdfExport';
 import { useStore, useToday } from '@/lib/useStore';
 import type { DocumentLineRow, DocumentRow, PaymentMethod } from '@/lib/types';
 import { TemplatePicker } from '@/components/TemplatePicker';
@@ -188,6 +188,7 @@ function Editor() {
   const today = useToday();
   const [flash, setFlash] = useFlash();
   const [busy, setBusy] = useState(false);
+  useEffect(() => preloadPdf(), []); // moteur PDF prêt avant le premier clic
   const data = useStore(() => {
     const doc = db.getDocument(id);
     if (!doc) return { doc: null } as const;

@@ -4,7 +4,7 @@ import { useStore } from '@/lib/useStore';
 import { exportData, getSettings, importData, markBackupDone, saveSettings, StorageFullError } from '@/lib/db';
 import { formatDate } from '@/lib/dates';
 import { CURRENCIES } from '@/lib/money';
-import { previewSample } from '@/lib/pdfExport';
+import { preloadPdf, previewSample } from '@/lib/pdfExport';
 import { TemplatePicker } from '@/components/TemplatePicker';
 import type { SettingsRow } from '@/lib/types';
 import { DecimalInput, Flash, Notice, useFlash } from '@/components/ui';
@@ -71,6 +71,7 @@ export default function SettingsPage() {
   const [msg, flash] = useFlash();
   const fileInput = useRef<HTMLInputElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
+  useEffect(() => preloadPdf(), []); // pour « Aperçu » sans attente
   const settings = draft ?? stored;
   const dirty = draft !== null;
 
