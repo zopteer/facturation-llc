@@ -16,7 +16,7 @@ import type { SettingsRow } from '@/lib/types';
 
 const SETTINGS: SettingsRow = {
   company_name: 'Studio Nova LLC', company_id: '', vat_number: '', address: '', postal_code: '', city: '', country: '',
-  email: '', phone: '', website: '', logo: '', iban: '', bic: '', payment_other: '', footer_default: '', legal_mentions: '',
+  email: '', phone: '', website: '', logo: '', iban: '', bic: '', payment_other: '', payment_qr: true, footer_default: '', legal_mentions: '',
   late_penalty_enabled: false, default_currency: 'EUR', default_lang: 'fr', default_vat_rate: 0,
   default_due_days: 30, default_quote_days: 30, default_template: 'carte-noir', last_backup_at: null,
 };

@@ -45,6 +45,7 @@ export interface PdfLabels {
   quoteValidity: (date: string) => string;
   vatNotApplicable: string;
   latePenalty: string;
+  qrCaption: string;
   creditFor: (ref: string) => string;
   fromQuote: (ref: string) => string;
   page: (n: number, total: number) => string;
@@ -107,6 +108,7 @@ const FR: PdfLabels = {
   quoteValidity: (date) => `Devis valable jusqu’au ${date}`,
   vatNotApplicable: 'TVA non applicable',
   latePenalty: 'En cas de retard de paiement : pénalités au taux de 3 fois le taux d’intérêt légal et indemnité forfaitaire de 40 € pour frais de recouvrement.',
+  qrCaption: 'Scannez ce code avec votre appli bancaire : le virement se remplit tout seul.',
   creditFor: (ref) => `Avoir sur la facture ${ref}`,
   fromQuote: (ref) => `Selon devis ${ref}`,
   page: (n, total) => `Page ${n} / ${total}`,
@@ -168,6 +170,7 @@ const EN: PdfLabels = {
   quoteValidity: (date) => `This quote is valid until ${date}`,
   vatNotApplicable: 'VAT not applicable',
   latePenalty: 'Late payments may be subject to interest charges and collection fees.',
+  qrCaption: 'Scan this code with your banking app: the transfer fills in automatically.',
   creditFor: (ref) => `Credit note for invoice ${ref}`,
   fromQuote: (ref) => `As per quote ${ref}`,
   page: (n, total) => `Page ${n} of ${total}`,

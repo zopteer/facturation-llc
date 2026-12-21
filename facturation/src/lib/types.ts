@@ -112,6 +112,7 @@ export interface SettingsRow {
   iban: string;
   bic: string;
   payment_other: string;       // autres moyens : PayPal, Zelle, ACH…
+  payment_qr: boolean;         // QR code de paiement (virement SEPA pré-rempli) sur les factures en euros
   footer_default: string;
   legal_mentions: string;      // ex. « TVA non applicable, art. 293 B du CGI »
   late_penalty_enabled: boolean;

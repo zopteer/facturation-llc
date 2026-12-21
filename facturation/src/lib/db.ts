@@ -86,7 +86,7 @@ const num = (v: unknown, fallback = 0) => {
 export const DEFAULT_SETTINGS: SettingsRow = {
   company_name: '', company_id: '', vat_number: '', address: '', postal_code: '', city: '',
   country: '', email: '', phone: '', website: '', logo: '',
-  iban: '', bic: '', payment_other: '',
+  iban: '', bic: '', payment_other: '', payment_qr: true,
   footer_default: '', legal_mentions: '', late_penalty_enabled: false,
   default_currency: 'EUR', default_lang: 'fr', default_vat_rate: 0,
   default_due_days: 30, default_quote_days: 30, default_template: DEFAULT_TEMPLATE,
@@ -97,6 +97,7 @@ function normalizeSettings(raw: Partial<SettingsRow> | null | undefined): Settin
   const s = { ...DEFAULT_SETTINGS, ...(raw ?? {}) } as SettingsRow;
   if (!CURRENCIES.includes(s.default_currency)) s.default_currency = 'EUR';
   if (s.default_lang !== 'en') s.default_lang = 'fr';
+  s.payment_qr = s.payment_qr !== false; // activé par défaut, y compris pour les anciennes données
   s.default_template = normalizeTemplateId(s.default_template);
   s.default_vat_rate = num(s.default_vat_rate);
   s.default_due_days = Math.max(0, Math.round(num(s.default_due_days, 30)));

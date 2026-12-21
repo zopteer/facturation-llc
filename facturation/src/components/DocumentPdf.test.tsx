@@ -5,10 +5,15 @@
 //   - qu'aucun texte n'en chevauche un autre ni ne sort de la page ;
 //   - que chaque montant est présent, juste, et jamais coupé en deux ;
 //   - que les lignes vides ne sont pas imprimées ;
-//   - que les pages suivantes gardent leur marge du haut.
-import { writeFileSync } from 'node:fs';
+//   - que les pages suivantes gardent leur marge du haut ;
+//   - que le QR code de paiement se lit vraiment (rendu en image puis scanné).
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import jsQR from 'jsqr';
 import { renderToBuffer } from '@react-pdf/renderer';
 import { buildPdfModel } from '@/lib/pdfModel';
 import { COLORS, LAYOUTS, TEMPLATES, getTemplate, normalizeTemplateId } from '@/lib/templates';
@@ -52,7 +57,7 @@ const SETTINGS: SettingsRow = {
   address: '1209 Orange Street', postal_code: '19801', city: 'Wilmington, DE', country: 'États-Unis',
   email: 'contact@zopteer-consulting.com', phone: '+1 302 555 0100', website: 'zopteer-consulting.com',
   logo: tinyPng(),
-  iban: 'FR76 3000 6000 0112 3456 7890 189', bic: 'AGRIFRPP882', payment_other: 'PayPal : pay@zopteer-consulting.com',
+  iban: 'FR76 3000 6000 0112 3456 7890 189', bic: 'AGRIFRPP882', payment_other: 'PayPal : pay@zopteer-consulting.com', payment_qr: true,
   footer_default: 'Merci pour votre confiance.', legal_mentions: 'Zopteer Consulting LLC — Delaware limited liability company',
   late_penalty_enabled: true, default_currency: 'EUR', default_lang: 'fr', default_vat_rate: 20,
   default_due_days: 30, default_quote_days: 30, default_template: 'essentiel-indigo', last_backup_at: null,
@@ -290,6 +295,95 @@ describe.each(LAYOUTS.map((l) => l.id))('montant dû et pastille : %s', (layout)
     expect(raw).not.toMatch(/\/BaseFont \/(Helvetica|Times)/);
     if (layout === 'tech') expect(raw).toMatch(/\+GeistMono/);
     if (layout === 'signature') expect(raw).toMatch(/\+InstrumentSerif/);
+  });
+});
+
+/* ---------------------------------------------------------------- */
+/* QR code de paiement                                               */
+/* ---------------------------------------------------------------- */
+
+const HAS_PDFTOPPM = !spawnSync('pdftoppm', ['-v']).error;
+
+/** Chaque page du PDF en image (200 dpi), puis lecture du QR code comme le ferait un téléphone. */
+function scanPdf(buffer: Buffer): string | null {
+  const dir = mkdtempSync(join(tmpdir(), 'qr-'));
+  try {
+    writeFileSync(join(dir, 'f.pdf'), buffer);
+    const run = spawnSync('pdftoppm', ['-r', '200', join(dir, 'f.pdf'), join(dir, 'p')]);
+    if (run.status !== 0) throw new Error(String(run.stderr));
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ppm')).sort()) {
+      const ppm = readFileSync(join(dir, file));
+      // En-tête « P6 largeur hauteur 255 » puis les pixels RVB.
+      const header = ppm.subarray(0, 64).toString('latin1').match(/^P6\s+(\d+)\s+(\d+)\s+255\s/);
+      if (!header) throw new Error('image illisible');
+      const [w, h] = [Number(header[1]), Number(header[2])];
+      const rgb = ppm.subarray(header[0].length);
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0, j = 0; i < w * h; i++, j += 3) {
+        rgba[i * 4] = rgb[j]; rgba[i * 4 + 1] = rgb[j + 1]; rgba[i * 4 + 2] = rgb[j + 2]; rgba[i * 4 + 3] = 255;
+      }
+      const found = jsQR(rgba, w, h);
+      if (found) return new TextDecoder().decode(new Uint8Array(found.binaryData));
+    }
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('QR code de paiement', () => {
+  it.each(LAYOUTS.map((l) => l.id))('%s : QR et légende, sans chevauchement', async (layout) => {
+    const { problems, text, model } = await check(makeDoc({ template: `${layout}-indigo`, lang: 'fr' }), SIMPLE);
+    expect(problems).toEqual([]);
+    expect(model.qr?.payload).toContain('\nEUR1620.00\n');
+    expect(model.qr?.payload.endsWith('\nFacture 2026-012')).toBe(true);
+    expect(text).toContain('Scannez ce code');
+  });
+
+  it('en anglais aussi, avec la référence « Invoice »', async () => {
+    const { problems, text, model } = await check(makeDoc({ template: 'carte-vert', lang: 'en' }), COMPLEX);
+    expect(problems).toEqual([]);
+    expect(model.qr?.payload.endsWith('\nInvoice 2026-012')).toBe(true);
+    expect(text).toContain('Scan this code');
+  });
+
+  it('montant du QR = reste à payer (acompte et avoir déduits)', () => {
+    const doc = makeDoc({ payments: [{ id: 'p1', date: '2026-12-20', amount_cents: 100000, method: 'virement', note: '' }] });
+    expect(buildPdfModel(doc, SIMPLE, SETTINGS, { creditedCents: 5000 }).qr?.payload).toContain('\nEUR570.00\n');
+  });
+
+  it.each([
+    ['facture en dollars', makeDoc({ currency: 'USD' }), SETTINGS],
+    ['facture payée', makeDoc({ status: 'payee', paid_at: '2026-12-28' }), SETTINGS],
+    ['brouillon', makeDoc({ status: 'brouillon', numero: null }), SETTINGS],
+    ['facture annulée', makeDoc({ status: 'annulee' }), SETTINGS],
+    ['devis', makeDoc({ type: 'devis', status: 'envoyee' }), SETTINGS],
+    ['avoir', makeDoc({ type: 'avoir', invoice_id: 'x' }), SETTINGS],
+    ['virement non proposé', makeDoc({ payment_transfer: false }), SETTINGS],
+    ['option désactivée', makeDoc({}), { ...SETTINGS, payment_qr: false }],
+    ['IBAN américain', makeDoc({}), { ...SETTINGS, iban: '021000021 123456789' }],
+    ['tout est déjà réglé', makeDoc({ payments: [{ id: 'p', date: '2026-12-20', amount_cents: 162000, method: 'virement', note: '' }] }), SETTINGS],
+  ] as const)('pas de QR : %s', async (_name, doc, settings) => {
+    expect(buildPdfModel(doc, SIMPLE, settings).qr).toBeNull();
+    const pages = await readPdf(await renderToBuffer(<DocumentPdf doc={doc} lines={SIMPLE} settings={settings} />));
+    const text = pages.flatMap(visualLines).join('\n');
+    expect(text).not.toMatch(/Scannez ce code|Scan this code/);
+  });
+
+  it.each(LAYOUTS.map((l) => l.id))('%s : le QR n’ajoute pas de page', async (layout) => {
+    const count = async (lines: DocumentLineRow[], settings: SettingsRow) =>
+      (await readPdf(await renderToBuffer(<DocumentPdf doc={makeDoc({ template: `${layout}-noir` })} lines={lines} settings={settings} />))).length;
+    const off = { ...SETTINGS, payment_qr: false };
+    const res = [await count(SIMPLE, off), await count(SIMPLE, SETTINGS), await count(COMPLEX, off), await count(COMPLEX, SETTINGS)];
+    expect([res[1], res[3]]).toEqual([res[0], res[2]]);
+  });
+
+  it.skipIf(!HAS_PDFTOPPM).each(LAYOUTS.map((l) => l.id))('%s : le QR imprimé se scanne et donne le bon virement', async (layout) => {
+    const doc = makeDoc({ template: `${layout}-noir`, lang: 'fr' });
+    const buffer = await renderToBuffer(<DocumentPdf doc={doc} lines={COMPLEX} settings={SETTINGS} />);
+    const expected = buildPdfModel(doc, COMPLEX, SETTINGS).qr?.payload;
+    expect(expected).toBeTruthy();
+    expect(scanPdf(buffer)).toBe(expected);
   });
 });
 

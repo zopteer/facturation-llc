@@ -6,6 +6,7 @@ import { downloadBackup, isInstalledApp, isIos, requestPersistentStorage } from 
 import { formatDate } from '@/lib/dates';
 import { CURRENCIES } from '@/lib/money';
 import { preloadPdf, previewSample } from '@/lib/pdfExport';
+import { isSepaIban, isValidIban, normalizeIban } from '@/lib/sepaQr';
 import { TemplatePicker } from '@/components/TemplatePicker';
 import type { SettingsRow } from '@/lib/types';
 import { DecimalInput, Flash, Notice, useFlash } from '@/components/ui';
@@ -25,6 +26,25 @@ const COMPANY: Array<{ key: TextKey; label: string; type?: string; wide?: boolea
   { key: 'phone', label: 'Téléphone', type: 'tel' },
   { key: 'website', label: 'Site internet', type: 'url' },
 ];
+
+/** Explique, d'après l'IBAN saisi, si le QR code apparaîtra sur les factures. */
+function QrHint({ iban }: { iban: string }) {
+  const value = normalizeIban(iban);
+  let text: string;
+  let ok = false;
+  if (!value) text = 'Ajoutez votre IBAN ci-dessus pour que le QR code apparaisse.';
+  else if (/^[A-Z]{2}\d{2}/.test(value) && !isValidIban(value)) {
+    text = 'Cet IBAN semble contenir une erreur de frappe : vérifiez-le, sinon le QR code n’apparaîtra pas.';
+  } else if (!isSepaIban(value)) {
+    text = 'Le QR code ne fonctionne qu’avec un IBAN européen : il n’apparaîtra pas avec ce numéro de compte.';
+  } else {
+    ok = true;
+    text = 'Le QR code apparaîtra sur vos factures en euros payables par virement, tant qu’elles ne sont pas payées.';
+  }
+  return (
+    <p data-testid="qr-hint" className={`text-xs ${ok ? 'text-faded' : 'text-margin'}`}>{text}</p>
+  );
+}
 
 /** Redimensionne le logo (max 600 × 240 px) pour garder un stockage léger. */
 async function resizeLogo(file: File): Promise<string> {
@@ -237,6 +257,14 @@ export default function SettingsPage() {
                 onChange={(e) => set('payment_other', e.target.value)} />
             </label>
           </div>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="accent-ledger mt-0.5" checked={s.payment_qr}
+              onChange={(e) => set('payment_qr', e.target.checked)} />
+            <span>QR code de paiement sur les factures en euros
+              <span className="block text-xs text-faded">Votre client le scanne avec son appli bancaire : le virement se remplit tout seul (IBAN, montant, n° de facture).</span>
+            </span>
+          </label>
+          {s.payment_qr && <QrHint iban={s.iban} />}
         </Section>
 
         <Section title="Valeurs par défaut des nouveaux documents">

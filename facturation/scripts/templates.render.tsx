@@ -17,7 +17,7 @@ const SETTINGS: SettingsRow = {
   company_name: 'Studio Nova LLC', company_id: 'EIN 88-1234567', vat_number: '',
   address: '1209 Orange Street', postal_code: '19801', city: 'Wilmington, DE', country: 'USA',
   email: 'hello@studionova.example', phone: '+1 302 555 0100', website: 'studionova.example', logo: '',
-  iban: 'FR76 3000 6000 0112 3456 7890 189', bic: 'AGRIFRPP882', payment_other: '',
+  iban: 'FR76 3000 6000 0112 3456 7890 189', bic: 'AGRIFRPP882', payment_other: '', payment_qr: true,
   footer_default: 'Merci pour votre confiance.', legal_mentions: '',
   late_penalty_enabled: false, default_currency: 'EUR', default_lang: 'fr', default_vat_rate: 0,
   default_due_days: 30, default_quote_days: 30, default_template: 'essentiel-indigo', last_backup_at: null,

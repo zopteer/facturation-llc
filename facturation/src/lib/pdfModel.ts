@@ -5,6 +5,7 @@ import { formatDate, formatDateLong } from './dates';
 import { docTotals, isPrintableLine, paidCents } from './finance';
 import { pdfLabels, type PdfLabels } from './i18n';
 import { formatMoney, formatNumber, formatPercent, lineTotalCents, type Totals } from './money';
+import { epcPayload } from './sepaQr';
 import type { ClientRow, DocumentLineRow, DocumentRow, Lang, SettingsRow } from './types';
 
 export interface PdfRow {
@@ -59,6 +60,8 @@ export interface PdfModel {
   rows: PdfRow[];
   totals: PdfTotalRow[];
   payment: string[];
+  /** QR code de paiement (virement SEPA pré-rempli), si la facture s'y prête. */
+  qr: { payload: string; caption: string } | null;
   conditions: string[];
   notes: string;
   footer: string;
@@ -200,6 +203,17 @@ export function buildPdfModel(
     ...settings.payment_other.split('\n'),
   ]) : [];
 
+  // QR code : facture finalisée, en euros, payable par virement, avec un reste à payer.
+  const dueCents = Math.max(0, totals.totalTTCCents - paid - credited);
+  const qrPayload = settings.payment_qr && doc.type === 'facture' && doc.numero && doc.currency === 'EUR'
+    && doc.payment_transfer && (doc.status === 'envoyee') && dueCents > 0
+    ? epcPayload({
+      name: settings.company_name, iban: settings.iban, bic: settings.bic, amountCents: dueCents,
+      reference: `${L.docTitle.facture} ${doc.numero}`,
+    })
+    : null;
+  const qr = qrPayload ? { payload: qrPayload, caption: L.qrCaption } : null;
+
   const conditions: string[] = [];
   if (doc.type === 'facture') {
     conditions.push(doc.due_on_receipt ? L.payOnReceipt
@@ -255,6 +269,7 @@ export function buildPdfModel(
     rows,
     totals: out,
     payment,
+    qr,
     conditions,
     notes: doc.notes.trim(),
     footer: (doc.footer || settings.footer_default).trim(),

@@ -100,6 +100,7 @@ test('facture en euros : saisie à virgule, lignes, catalogue, paiement partiel,
   }
   expect(pdf.text).not.toContain('Ligne à supprimer');
   expect(pdf.text).not.toMatch(/12\.5\b/);
+  expect(pdf.text).toContain('Scannez ce code'); // QR de paiement (facture en euros)
 
   await page.goto('documents/');
   expect(await mainText(page)).toContain('577,50 €');
@@ -250,8 +251,12 @@ test('sauvegarde : rappel, téléchargement en un clic, puis import sur un autre
   const page2 = await other.newPage();
   page2.on('dialog', (d) => d.accept());
   await page2.goto('settings/');
+  await expect(page2.getByLabel('Nom de la société (ou votre nom)')).toBeVisible(); // page prête
+  // L'appli confirme l'import puis recharge la page : on attend les deux avant d'aller plus loin.
+  const imported = page2.waitForEvent('dialog', (d) => d.message().startsWith('Import terminé'));
   await page2.locator('#sauvegarde input[type="file"]').setInputFiles(file);
-  await page2.waitForLoadState('load');
+  await imported;
+  await page2.waitForEvent('load');
   await page2.goto('documents/');
   await expect(page2.locator('main')).toContainText('Sauvegarde SAS');
   await other.close();
@@ -268,6 +273,26 @@ test('protection des données : état affiché dans les réglages', async ({ pag
   await page.goto('settings/');
   await expect(page.getByTestId('protection-stockage')).toContainText('Protection activée');
   await expect(page.getByTestId('protection-stockage')).not.toContainText('écran d’accueil'); // pas sur ordinateur
+});
+
+test('QR code de paiement : option et vérification de l’IBAN dans les réglages', async ({ page }) => {
+  await page.goto('settings/');
+  const option = page.getByRole('checkbox', { name: /QR code de paiement/ });
+  const hint = page.getByTestId('qr-hint');
+  const iban = page.getByLabel('IBAN / numéro de compte');
+  await expect(option).toBeChecked(); // activé par défaut
+  await expect(hint).toContainText('Ajoutez votre IBAN');
+  await iban.fill('FR76 3000 6000 0112 3456 7890 188');
+  await expect(hint).toContainText('erreur de frappe');
+  await iban.fill('021000021 123456789');
+  await expect(hint).toContainText('IBAN européen');
+  await iban.fill('fr76 3000 6000 0112 3456 7890 189');
+  await expect(hint).toContainText('Le QR code apparaîtra');
+  await option.uncheck();
+  await expect(hint).toBeHidden();
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: /QR code de paiement/ })).not.toBeChecked();
 });
 
 test('choix du modèle : aperçus visibles et choix enregistré', async ({ page }) => {

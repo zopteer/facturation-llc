@@ -4,9 +4,10 @@
 // avant, filets fins, encadrés arrondis, une seule couleur d'accent.
 // Tout le texte vient de lib/pdfModel.ts : ici, on ne fait que l'agencer.
 import {
-  Defs, Document, Image, LinearGradient, Page, RadialGradient, Rect, Stop, Svg, Text, View,
+  Defs, Document, Image, LinearGradient, Page, Path, RadialGradient, Rect, Stop, Svg, Text, View,
 } from '@react-pdf/renderer';
 import type { Style } from '@react-pdf/types';
+import QRCode from 'qrcode';
 import { MONO, SANS, SERIF, registerPdfFonts } from '@/lib/pdfFonts';
 import { buildPdfModel, type PdfExtras, type PdfModel, type PdfParty, type PdfRow } from '@/lib/pdfModel';
 import { getTemplate, type InvoiceTemplate } from '@/lib/templates';
@@ -153,8 +154,8 @@ interface TotalsStyle {
 }
 
 function TotalsBlock({ m, ts }: { m: PdfModel; ts: TotalsStyle }) {
-  return (
-    <View style={[{ width: ts.width, alignSelf: 'flex-end', marginTop: 14 }, ts.box ?? {}]} wrap={false}>
+  const totals = (
+    <View style={[{ width: ts.width, alignSelf: 'flex-end', marginTop: m.qr ? 0 : 14 }, ts.box ?? {}]} wrap={false}>
       {m.totals.map((row, i) => {
         const grand = row.kind === 'grand';
         const strong = row.kind === 'strong';
@@ -170,6 +171,53 @@ function TotalsBlock({ m, ts }: { m: PdfModel; ts: TotalsStyle }) {
           </View>
         );
       })}
+    </View>
+  );
+  if (!m.qr) return totals;
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 14 }} wrap={false}>
+      <PaymentQr qr={m.qr} />
+      {totals}
+    </View>
+  );
+}
+
+/* ------------------------ QR code de paiement --------------------- */
+
+/** Tracé SVG d'un QR code : une ligne par série de modules noirs, marge de 4 modules. */
+export function qrPath(payload: string): { d: string; size: number } {
+  const { modules } = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+  const n = modules.size;
+  const q = 4;
+  let d = '';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (!modules.get(r, c)) continue;
+      let len = 1;
+      while (c + len < n && modules.get(r, c + len)) len++;
+      d += `M${c + q} ${r + q}h${len}v1h-${len}z`;
+      c += len - 1;
+    }
+  }
+  return { d, size: n + 2 * q };
+}
+
+function QrCode({ payload, size }: { payload: string; size: number }) {
+  const { d, size: units } = qrPath(payload);
+  return (
+    <Svg width={size} height={size} viewBox={`0 0 ${units} ${units}`}>
+      <Rect x={0} y={0} width={units} height={units} fill={N.white} />
+      <Path d={d} fill={N.ink} />
+    </Svg>
+  );
+}
+
+/** QR + légende, à gauche des totaux (place libre dans toutes les mises en page). */
+function PaymentQr({ qr }: { qr: NonNullable<PdfModel['qr']> }) {
+  return (
+    <View style={{ width: 200, flexDirection: 'row', alignItems: 'center' }}>
+      <QrCode payload={qr.payload} size={74} />
+      <Text style={{ flex: 1, marginLeft: 10, fontSize: 7.5, color: N.muted }}>{qr.caption}</Text>
     </View>
   );
 }
